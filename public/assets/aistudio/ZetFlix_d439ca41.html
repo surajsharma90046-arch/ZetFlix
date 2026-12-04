@@ -1,0 +1,2675 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>ZetFlix — Adaptive Desktop, Android & iOS App</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* ==========================================================================
+           1. CSS VARIABLES & BASE RESET (ADAPTIVE DESIGN TOKENS)
+           ========================================================================== */
+        :root {
+            --bg-primary: #0f0f0f;
+            --bg-secondary: #181818;
+            --bg-elevated: #272727;
+            --bg-header: rgba(15, 15, 15, 0.96);
+            --border-color: #272727;
+            --text-primary: #ffffff;
+            --text-secondary: #aaaaaa;
+            --accent-red: #ff0000;
+            --card-radius: 12px;
+            --pill-radius: 20px;
+            --font-main: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+            --header-height: 56px;
+            --sidebar-width: 72px;
+            --bottom-nav-height: 58px;
+        }
+
+        /* ==========================================================================
+           2. OS-SPECIFIC ADAPTATIONS (iOS vs ANDROID vs DESKTOP)
+           ========================================================================== */
+        body.os-ios {
+            --font-main: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", sans-serif;
+            --bg-primary: #000000;
+            --bg-secondary: #1c1c1e;
+            --bg-elevated: #2c2c2e;
+            --bg-header: rgba(24, 24, 26, 0.78);
+            --border-color: rgba(255, 255, 255, 0.12);
+            --card-radius: 14px;
+            --pill-radius: 22px;
+        }
+
+        body.os-ios header,
+        body.os-ios .bottom-nav,
+        body.os-ios .chips-bar {
+            backdrop-filter: blur(20px) saturate(180%);
+            -webkit-backdrop-filter: blur(20px) saturate(180%);
+        }
+
+        body.os-ios .bottom-nav {
+            background-color: rgba(24, 24, 26, 0.82);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+            height: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom, 0px));
+        }
+
+        body.os-android {
+            --font-main: "Roboto", "Noto Sans", sans-serif;
+            --bg-primary: #0f0f0f;
+            --bg-secondary: #1a1a1a;
+            --bg-elevated: #282828;
+            --bg-header: #0f0f0f;
+            --border-color: #222222;
+            --card-radius: 12px;
+            --pill-radius: 18px;
+        }
+
+        body.os-android .bottom-nav {
+            background-color: #161616;
+            border-top: 1px solid #242424;
+        }
+
+        body.os-android .nav-item.active .nav-icon-wrap {
+            background-color: rgba(255, 255, 255, 0.16);
+            padding: 3px 16px;
+            border-radius: 16px;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: var(--font-main);
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            overflow-x: hidden;
+        }
+
+        /* ==========================================================================
+           3. TOP HEADER (ADAPTS BETWEEN DESKTOP & MOBILE)
+           ========================================================================== */
+        header {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+            padding-top: env(safe-area-inset-top, 0px);
+            background-color: var(--bg-header);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding-left: 16px;
+            padding-right: 16px;
+            z-index: 100;
+            border-bottom: 1px solid transparent;
+            transition: background-color 0.25s ease;
+        }
+
+        .header-left, .header-right {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .header-left i, .header-right i {
+            font-size: 20px;
+            cursor: pointer;
+            color: #f1f1f1;
+        }
+
+        .logo-container {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+        }
+
+        .logo-container i {
+            color: var(--accent-red);
+            font-size: 26px;
+        }
+
+        .logo-container span {
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: -0.8px;
+        }
+
+        .device-badge {
+            font-size: 11px;
+            font-weight: 600;
+            background-color: var(--bg-elevated);
+            color: #ddd;
+            padding: 4px 10px;
+            border-radius: 12px;
+            border: 1px solid var(--border-color);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            user-select: none;
+            transition: transform 0.15s ease, background-color 0.2s;
+        }
+
+        .device-badge:active {
+            transform: scale(0.95);
+        }
+
+        .header-center {
+            display: flex;
+            align-items: center;
+            flex: 0 1 580px;
+            gap: 10px;
+            margin: 0 16px;
+        }
+
+        .search-box {
+            display: flex;
+            width: 100%;
+            background-color: #121212;
+            border: 1px solid #303030;
+            border-radius: 40px 0 0 40px;
+            padding-left: 16px;
+            align-items: center;
+            height: 40px;
+        }
+
+        .search-box input {
+            width: 100%;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: #fff;
+            font-size: 15px;
+        }
+
+        .search-btn {
+            background-color: #222222;
+            border: 1px solid #303030;
+            border-left: none;
+            border-radius: 0 40px 40px 0;
+            width: 60px;
+            height: 40px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            color: #fff;
+        }
+
+        .mic-btn {
+            background-color: #181818;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 0.25s;
+        }
+
+        .create-btn {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            background-color: var(--bg-elevated);
+            padding: 7px 14px;
+            border-radius: var(--pill-radius);
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        .profile-pic {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+            overflow: hidden;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .profile-pic img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .mobile-search-trigger {
+            display: none;
+        }
+
+        .mobile-search-overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+            padding-top: env(safe-area-inset-top, 0px);
+            background-color: var(--bg-primary);
+            z-index: 160;
+            padding-left: 12px;
+            padding-right: 12px;
+            align-items: center;
+            gap: 10px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .mobile-search-overlay.active {
+            display: flex;
+        }
+
+        .mobile-search-wrap {
+            flex: 1;
+            display: flex;
+            align-items: center;
+            background-color: var(--bg-elevated);
+            border-radius: var(--pill-radius);
+            padding: 7px 14px;
+        }
+
+        .mobile-search-wrap input {
+            width: 100%;
+            background: transparent;
+            border: none;
+            outline: none;
+            color: #fff;
+            font-size: 15px;
+        }
+
+        /* ==========================================================================
+           4. MAIN LAYOUT, SIDEBAR (DESKTOP) & BOTTOM NAV (MOBILE)
+           ========================================================================== */
+        .main-container {
+            display: flex;
+            margin-top: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+        }
+
+        sidebar {
+            width: var(--sidebar-width);
+            height: calc(100vh - var(--header-height));
+            position: fixed;
+            top: var(--header-height);
+            left: 0;
+            background-color: var(--bg-primary);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding-top: 14px;
+            gap: 18px;
+            z-index: 95;
+        }
+
+        .side-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            width: 64px;
+            padding: 10px 0;
+            border-radius: 12px;
+            color: var(--text-secondary);
+            transition: background-color 0.2s, color 0.2s;
+        }
+
+        .side-item:hover, .side-item.active {
+            background-color: var(--bg-elevated);
+            color: var(--text-primary);
+        }
+
+        .side-item i {
+            font-size: 18px;
+        }
+
+        .side-item span {
+            font-size: 10px;
+            font-weight: 500;
+        }
+
+        .content-area {
+            margin-left: var(--sidebar-width);
+            flex: 1;
+            padding: 20px 24px 40px 24px;
+            min-width: 0;
+        }
+
+        .view-section {
+            display: none;
+        }
+
+        .view-section.active {
+            display: block;
+        }
+
+        .chips-bar {
+            display: flex;
+            gap: 10px;
+            overflow-x: auto;
+            padding-bottom: 14px;
+            scrollbar-width: none;
+            background-color: var(--bg-header);
+        }
+
+        .chips-bar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .chip {
+            background-color: var(--bg-elevated);
+            color: var(--text-primary);
+            padding: 7px 14px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 500;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: background-color 0.2s, color 0.2s;
+            user-select: none;
+        }
+
+        body.os-ios .chip {
+            border-radius: 10px;
+        }
+
+        .chip.active {
+            background-color: #f1f1f1;
+            color: #0f0f0f;
+            font-weight: 600;
+        }
+
+        /* ==========================================================================
+           5. VIDEO FEED & SHORTS GRID
+           ========================================================================== */
+        .feed-container {
+            display: flex;
+            flex-direction: column;
+            gap: 28px;
+            margin-top: 10px;
+        }
+
+        .row-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 18px;
+        }
+
+        .video-card {
+            display: flex;
+            flex-direction: column;
+            gap: 11px;
+            cursor: pointer;
+            transition: transform 0.15s ease;
+        }
+
+        .thumbnail {
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background-color: #222;
+            border-radius: var(--card-radius);
+            overflow: hidden;
+            position: relative;
+        }
+
+        .thumbnail img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transition: transform 0.3s ease;
+        }
+
+        .video-card:hover .thumbnail img {
+            transform: scale(1.02);
+        }
+
+        .duration-badge {
+            position: absolute;
+            bottom: 8px;
+            right: 8px;
+            background-color: rgba(0, 0, 0, 0.82);
+            color: #fff;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+
+        .video-info-container {
+            display: flex;
+            gap: 12px;
+        }
+
+        .channel-avatar {
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .channel-avatar img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .video-details h3 {
+            font-size: 15px;
+            font-weight: 500;
+            line-height: 20px;
+            margin-bottom: 4px;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+
+        .video-details p {
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+
+        /* Shorts Shelf */
+        .shorts-shelf {
+            border-top: 3px solid var(--border-color);
+            border-bottom: 3px solid var(--border-color);
+            padding: 20px 0;
+        }
+
+        .shorts-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 16px;
+        }
+
+        .shorts-header i {
+            color: var(--accent-red);
+            font-size: 22px;
+        }
+
+        .shorts-header h2 {
+            font-size: 19px;
+            font-weight: 700;
+        }
+
+        .shorts-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 14px;
+        }
+
+        .short-card {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            cursor: pointer;
+            position: relative;
+        }
+
+        .short-thumbnail {
+            width: 100%;
+            aspect-ratio: 9 / 15;
+            background-color: #222;
+            border-radius: var(--card-radius);
+            overflow: hidden;
+            position: relative;
+        }
+
+        .short-thumbnail img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .short-meta-below h4 {
+            font-size: 14px;
+            font-weight: 500;
+            line-height: 18px;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            margin-bottom: 2px;
+        }
+
+        .short-meta-below p {
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+
+        /* ==========================================================================
+           SPONSORED AD CARD (IN-FEED NATIVE AD)
+           ========================================================================== */
+        .sponsored-ad-card {
+            background: linear-gradient(135deg, var(--bg-secondary) 0%, #20232a 100%);
+            border: 1px solid var(--border-color);
+            border-radius: var(--card-radius);
+            padding: 16px;
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .ad-media {
+            width: 240px;
+            aspect-ratio: 16 / 9;
+            border-radius: 10px;
+            overflow: hidden;
+            flex-shrink: 0;
+            position: relative;
+        }
+
+        .ad-media img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .ad-content {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .ad-badge-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+            font-size: 11px;
+            color: var(--text-secondary);
+        }
+
+        .ad-pill {
+            background-color: rgba(255, 193, 7, 0.16);
+            color: #ffc107;
+            font-weight: 700;
+            padding: 2px 7px;
+            border-radius: 4px;
+            letter-spacing: 0.3px;
+        }
+
+        .ad-content h3 {
+            font-size: 17px;
+            font-weight: 700;
+            margin-bottom: 6px;
+            line-height: 22px;
+        }
+
+        .ad-content p {
+            font-size: 13px;
+            color: var(--text-secondary);
+            margin-bottom: 12px;
+            line-height: 18px;
+        }
+
+        .ad-cta-btn {
+            background-color: #3ea6ff;
+            color: #0f0f0f;
+            border: none;
+            padding: 8px 18px;
+            border-radius: var(--pill-radius);
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: transform 0.15s ease, opacity 0.2s;
+        }
+
+        .ad-cta-btn:hover {
+            opacity: 0.92;
+        }
+
+        /* ==========================================================================
+           DEDICATED FULLSCREEN VERTICAL SHORTS PLAYER VIEW
+           ========================================================================== */
+        #shortsView {
+            position: fixed;
+            top: var(--header-height);
+            left: var(--sidebar-width);
+            width: calc(100% - var(--sidebar-width));
+            height: calc(100vh - var(--header-height));
+            background-color: #000000;
+            z-index: 210;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        #shortsView.active {
+            display: flex;
+        }
+
+        .shorts-player-stage {
+            position: relative;
+            height: calc(100% - 28px);
+            aspect-ratio: 9 / 16;
+            max-width: 100%;
+            background-color: #111;
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.85);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .shorts-player-stage video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            cursor: pointer;
+        }
+
+        .shorts-top-controls {
+            position: absolute;
+            top: 14px;
+            left: 14px;
+            right: 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 20;
+        }
+
+        .shorts-circle-btn {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background-color: rgba(0, 0, 0, 0.55);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            color: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        .shorts-play-indicator {
+            position: absolute;
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            background-color: rgba(0, 0, 0, 0.6);
+            color: #fff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            pointer-events: none;
+            opacity: 0;
+            transform: scale(0.8);
+            transition: opacity 0.2s, transform 0.2s;
+            z-index: 15;
+        }
+
+        .shorts-play-indicator.visible {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .shorts-bottom-overlay {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            padding: 48px 68px 18px 16px;
+            background: linear-gradient(transparent, rgba(0, 0, 0, 0.88));
+            z-index: 15;
+        }
+
+        .shorts-channel-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 8px;
+        }
+
+        .shorts-channel-row img {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            object-fit: cover;
+        }
+
+        .shorts-channel-row span {
+            font-size: 14px;
+            font-weight: 600;
+            color: #fff;
+        }
+
+        .shorts-sub-mini {
+            background-color: #fff;
+            color: #000;
+            border: none;
+            padding: 5px 12px;
+            border-radius: 16px;
+            font-size: 12px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .shorts-sub-mini.subscribed {
+            background-color: rgba(255, 255, 255, 0.22);
+            color: #fff;
+        }
+
+        .shorts-caption {
+            font-size: 14px;
+            line-height: 19px;
+            color: #f5f5f5;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+
+        .shorts-right-actions {
+            position: absolute;
+            right: 12px;
+            bottom: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            align-items: center;
+            z-index: 20;
+        }
+
+        .short-action-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 4px;
+            cursor: pointer;
+            color: #fff;
+        }
+
+        .short-action-circle {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            background-color: rgba(30, 30, 30, 0.72);
+            backdrop-filter: blur(8px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            transition: transform 0.15s, background-color 0.2s;
+        }
+
+        .short-action-item.active .short-action-circle {
+            background-color: #ffffff;
+            color: #0f0f0f;
+        }
+
+        .short-action-item span {
+            font-size: 11px;
+            font-weight: 600;
+            text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+        }
+
+        .shorts-nav-arrows {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+            margin-left: 18px;
+        }
+
+        .shorts-arrow-btn {
+            width: 46px;
+            height: 46px;
+            border-radius: 50%;
+            background-color: var(--bg-elevated);
+            border: 1px solid var(--border-color);
+            color: #fff;
+            font-size: 18px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background-color 0.2s, transform 0.15s;
+        }
+
+        .shorts-arrow-btn:hover {
+            background-color: #3a3a3a;
+        }
+
+        /* Bottom Navigation Bar */
+        .bottom-nav {
+            display: none;
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: var(--bottom-nav-height);
+            background-color: var(--bg-primary);
+            border-top: 1px solid var(--border-color);
+            justify-content: space-around;
+            align-items: center;
+            z-index: 120;
+        }
+
+        .nav-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            color: var(--text-secondary);
+            font-size: 10px;
+            font-weight: 500;
+            cursor: pointer;
+            flex: 1;
+            height: 100%;
+        }
+
+        .nav-item.active {
+            color: var(--text-primary);
+        }
+
+        .nav-icon-wrap {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: background-color 0.2s;
+        }
+
+        .nav-item i {
+            font-size: 18px;
+        }
+
+        .nav-create-btn {
+            width: 38px;
+            height: 38px;
+            border-radius: 50%;
+            background-color: var(--bg-elevated);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #fff;
+            font-size: 18px;
+        }
+
+        /* ==========================================================================
+           6. ACCOUNT, SUBSCRIPTIONS & SEARCH VIEWS
+           ========================================================================== */
+        .account-header {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+            padding-bottom: 20px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .account-avatar-large {
+            width: 96px;
+            height: 96px;
+            border-radius: 50%;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .account-avatar-large img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .account-info h1 {
+            font-size: 22px;
+            margin-bottom: 4px;
+        }
+
+        .account-info p {
+            color: var(--text-secondary);
+            font-size: 13px;
+            margin-bottom: 12px;
+        }
+
+        .account-actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .acc-btn {
+            background-color: var(--bg-elevated);
+            color: #fff;
+            border: none;
+            padding: 8px 16px;
+            border-radius: var(--pill-radius);
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        .acc-btn-primary {
+            background-color: #f1f1f1;
+            color: #0f0f0f;
+            font-weight: 600;
+        }
+
+        .section-header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+            gap: 12px;
+        }
+
+        .history-list, .search-results-list {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            max-width: 920px;
+        }
+
+        .compact-list-item {
+            display: flex;
+            gap: 14px;
+            align-items: flex-start;
+            background-color: var(--bg-secondary);
+            padding: 10px;
+            border-radius: var(--card-radius);
+            cursor: pointer;
+        }
+
+        .compact-thumb {
+            width: 170px;
+            aspect-ratio: 16 / 9;
+            background-color: #222;
+            border-radius: 8px;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .compact-thumb.short-thumb {
+            width: 72px;
+            aspect-ratio: 9 / 15;
+        }
+
+        .compact-thumb img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .compact-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .compact-info h4 {
+            font-size: 15px;
+            font-weight: 500;
+            line-height: 20px;
+            margin-bottom: 4px;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+
+        .compact-info p {
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+
+        /* Subscribed Channels Strip */
+        .subscribed-channels-bar {
+            display: flex;
+            gap: 14px;
+            overflow-x: auto;
+            padding-bottom: 14px;
+            margin-bottom: 18px;
+            border-bottom: 1px solid var(--border-color);
+            scrollbar-width: none;
+        }
+
+        .subscribed-channels-bar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .sub-channel-chip {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            min-width: 76px;
+            cursor: pointer;
+            padding: 8px 6px;
+            border-radius: 12px;
+            background-color: var(--bg-secondary);
+            border: 1px solid transparent;
+        }
+
+        .sub-channel-chip.active {
+            border-color: #ffffff;
+            background-color: var(--bg-elevated);
+        }
+
+        .sub-channel-chip img {
+            width: 46px;
+            height: 46px;
+            border-radius: 50%;
+            object-fit: cover;
+        }
+
+        .sub-channel-chip span {
+            font-size: 11px;
+            font-weight: 500;
+            text-align: center;
+            max-width: 72px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .info-answer-card {
+            background: linear-gradient(135deg, #1b2230 0%, var(--bg-secondary) 100%);
+            border: 1px solid #303a4f;
+            border-radius: var(--card-radius);
+            padding: 14px;
+            margin-bottom: 14px;
+            max-width: 920px;
+        }
+
+        .info-answer-card h4 {
+            font-size: 14px;
+            color: #6bc1ff;
+            margin-bottom: 6px;
+        }
+
+        .info-answer-card p {
+            font-size: 13px;
+            line-height: 19px;
+            color: #e6e6e6;
+        }
+
+        /* ==========================================================================
+           7. ADAPTIVE VIDEO PLAYER MODAL
+           ========================================================================== */
+        #videoPlayerModal {
+            display: none;
+            position: fixed;
+            top: var(--header-height);
+            left: var(--sidebar-width);
+            width: calc(100% - var(--sidebar-width));
+            height: calc(100vh - var(--header-height));
+            background-color: var(--bg-primary);
+            z-index: 220;
+            padding: 20px 24px;
+            overflow-y: auto;
+        }
+
+        .close-player-btn {
+            background-color: var(--bg-elevated);
+            color: #fff;
+            border: none;
+            padding: 8px 16px;
+            border-radius: var(--pill-radius);
+            cursor: pointer;
+            margin-bottom: 14px;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .watch-layout {
+            display: flex;
+            gap: 24px;
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .watch-left {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .watch-video-container {
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background-color: #000;
+            border-radius: var(--card-radius);
+            overflow: hidden;
+        }
+
+        .watch-video-container video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            outline: none;
+        }
+
+        .watch-title {
+            font-size: 18px;
+            font-weight: 700;
+            margin: 12px 0 8px 0;
+            line-height: 24px;
+        }
+
+        .watch-actions-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 12px;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .channel-sub-info {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .subscribe-btn {
+            background-color: #ffffff;
+            color: #0f0f0f;
+            border: none;
+            padding: 8px 16px;
+            border-radius: var(--pill-radius);
+            font-weight: 700;
+            font-size: 13px;
+            cursor: pointer;
+            transition: background-color 0.2s, color 0.2s;
+        }
+
+        .subscribe-btn.subscribed {
+            background-color: var(--bg-elevated);
+            color: #ffffff;
+        }
+
+        .action-buttons {
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+
+        .action-buttons::-webkit-scrollbar {
+            display: none;
+        }
+
+        .action-btn {
+            background-color: var(--bg-elevated);
+            border: none;
+            color: #fff;
+            padding: 8px 14px;
+            border-radius: var(--pill-radius);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 13px;
+            white-space: nowrap;
+        }
+
+        .action-btn.liked {
+            background-color: #ffffff;
+            color: #0f0f0f;
+            font-weight: 600;
+        }
+
+        .description-box {
+            background-color: var(--bg-secondary);
+            padding: 12px;
+            border-radius: var(--card-radius);
+            margin-top: 12px;
+            font-size: 13px;
+            color: #ddd;
+        }
+
+        .comments-section {
+            margin-top: 20px;
+        }
+
+        .comment-input-box {
+            display: flex;
+            gap: 12px;
+            margin-top: 12px;
+            align-items: center;
+        }
+
+        .comment-input-box input {
+            width: 100%;
+            background: transparent;
+            border: none;
+            border-bottom: 1px solid #3f3f3f;
+            color: #fff;
+            outline: none;
+            padding-bottom: 6px;
+            font-size: 14px;
+        }
+
+        .watch-right {
+            width: 380px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .recommendation-card {
+            display: flex;
+            gap: 10px;
+            cursor: pointer;
+        }
+
+        .recommendation-thumb {
+            width: 160px;
+            aspect-ratio: 16 / 9;
+            background-color: #222;
+            border-radius: 8px;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .recommendation-thumb img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .toast-msg {
+            position: fixed;
+            bottom: 76px;
+            left: 50%;
+            transform: translateX(-50%) translateY(20px);
+            background-color: #f1f1f1;
+            color: #0f0f0f;
+            padding: 10px 18px;
+            border-radius: 24px;
+            font-size: 13px;
+            font-weight: 600;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease, transform 0.25s ease;
+            z-index: 500;
+            white-space: nowrap;
+        }
+
+        .toast-msg.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        /* ==========================================================================
+           8. RESPONSIVE BREAKPOINTS (TABLET & MOBILE PHONE AUTO-ADAPTATION)
+           ========================================================================== */
+        @media (max-width: 1060px) {
+            .row-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            .shorts-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+            .watch-layout {
+                flex-direction: column;
+            }
+            .watch-right {
+                width: 100%;
+            }
+        }
+
+        @media (max-width: 768px) {
+            :root {
+                --header-height: 52px;
+            }
+
+            header {
+                padding-left: 12px;
+                padding-right: 12px;
+                border-bottom: 1px solid var(--border-color);
+            }
+
+            .desktop-only {
+                display: none !important;
+            }
+
+            .mobile-search-trigger {
+                display: inline-block;
+            }
+
+            sidebar {
+                display: none;
+            }
+
+            .bottom-nav {
+                display: flex;
+            }
+
+            .content-area {
+                margin-left: 0;
+                padding: 0 0 74px 0;
+            }
+
+            .chips-bar {
+                position: sticky;
+                top: calc(var(--header-height) + env(safe-area-inset-top, 0px));
+                padding: 10px 12px;
+                z-index: 90;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            }
+
+            .feed-container {
+                gap: 16px;
+                margin-top: 0;
+            }
+
+            .row-grid {
+                grid-template-columns: 1fr;
+                gap: 18px;
+            }
+
+            body.os-android .thumbnail {
+                border-radius: 0;
+            }
+
+            body.os-ios .video-card {
+                padding: 0 12px;
+            }
+
+            body.os-android .video-info-container {
+                padding: 0 12px;
+            }
+
+            .shorts-shelf {
+                padding: 16px 12px;
+                border-top: 4px solid var(--border-color);
+                border-bottom: 4px solid var(--border-color);
+            }
+
+            .shorts-grid {
+                grid-template-columns: repeat(2, 1fr);
+                gap: 10px;
+            }
+
+            .short-card {
+                border-radius: var(--card-radius);
+                overflow: hidden;
+            }
+
+            .short-meta-below {
+                position: absolute;
+                bottom: 0;
+                left: 0;
+                width: 100%;
+                padding: 26px 8px 8px 8px;
+                background: linear-gradient(transparent, rgba(0, 0, 0, 0.88));
+            }
+
+            .short-meta-below h4 {
+                font-size: 13px;
+                line-height: 16px;
+                color: #fff;
+            }
+
+            .short-meta-below p {
+                font-size: 11px;
+                color: #d4d4d4;
+            }
+
+            .sponsored-ad-card {
+                flex-direction: column;
+                align-items: flex-start;
+                margin: 0 12px;
+                padding: 12px;
+                gap: 12px;
+            }
+
+            .ad-media {
+                width: 100%;
+            }
+
+            #shortsView {
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: calc(100vh - var(--bottom-nav-height) - env(safe-area-inset-bottom, 0px));
+                z-index: 115;
+            }
+
+            .shorts-player-stage {
+                width: 100%;
+                height: 100%;
+                border-radius: 0;
+            }
+
+            .shorts-nav-arrows {
+                display: none;
+            }
+
+            #searchView, #subscriptionsView, #accountView {
+                padding: 14px 12px;
+            }
+
+            .compact-thumb {
+                width: 140px;
+            }
+
+            .account-avatar-large {
+                width: 72px;
+                height: 72px;
+            }
+
+            #videoPlayerModal {
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100vh;
+                padding: 0 0 30px 0;
+                z-index: 250;
+            }
+
+            .close-player-btn {
+                position: fixed;
+                top: calc(10px + env(safe-area-inset-top, 0px));
+                left: 10px;
+                z-index: 280;
+                background-color: rgba(0, 0, 0, 0.65);
+                padding: 8px 12px;
+                border-radius: 50%;
+                margin: 0;
+            }
+
+            .close-player-btn span {
+                display: none;
+            }
+
+            .watch-video-container {
+                position: sticky;
+                top: 0;
+                border-radius: 0;
+                z-index: 260;
+            }
+
+            .watch-details-mobile-wrap {
+                padding: 12px;
+            }
+
+            .watch-title {
+                font-size: 16px;
+                line-height: 22px;
+            }
+
+            .watch-right {
+                padding: 0 12px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Top Header -->
+    <header>
+        <div class="header-left">
+            <i class="fa-solid fa-bars desktop-only" onclick="showToast('Navigation Menu')"></i>
+            <div class="logo-container" onclick="switchView('home')">
+                <i class="fa-brands fa-youtube"></i>
+                <span>ZetFlix</span>
+            </div>
+            <div class="device-badge" id="deviceBadge" onclick="cycleSimulatedOS()" title="Auto-detected device! Tap to switch Android / iOS / Auto">
+                <i class="fa-solid fa-laptop" id="deviceBadgeIcon"></i>
+                <span id="deviceBadgeText">Detecting...</span>
+            </div>
+        </div>
+
+        <div class="header-center desktop-only">
+            <div class="search-box">
+                <input type="text" id="desktopSearchInput" placeholder="Search" onkeydown="handleSearchKey(event, 'desktop')">
+            </div>
+            <button class="search-btn" onclick="executeSearch('desktop')"><i class="fa-solid fa-magnifying-glass"></i></button>
+            <div class="mic-btn" id="desktopMicBtn" onclick="startVoiceSearch('desktop')"><i class="fa-solid fa-microphone"></i></div>
+        </div>
+
+        <div class="header-right">
+            <i class="fa-solid fa-magnifying-glass mobile-search-trigger" onclick="toggleMobileSearch(true)"></i>
+            <div class="create-btn desktop-only" onclick="showToast('Create Video or Short')">
+                <i class="fa-solid fa-plus"></i> Create
+            </div>
+            <i class="fa-regular fa-bell" onclick="showToast('No new notifications')"></i>
+            <div class="profile-pic desktop-only" onclick="switchView('account')">
+                <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100" alt="Profile">
+            </div>
+        </div>
+    </header>
+
+    <!-- Mobile Expandable Search Overlay -->
+    <div class="mobile-search-overlay" id="mobileSearchOverlay">
+        <i class="fa-solid fa-arrow-left" style="font-size: 18px; cursor: pointer; padding: 6px;" onclick="toggleMobileSearch(false)"></i>
+        <div class="mobile-search-wrap">
+            <input type="text" id="mobileSearchInput" placeholder="Search ZetFlix" onkeydown="handleSearchKey(event, 'mobile')">
+            <i class="fa-solid fa-xmark" style="color: #aaa; font-size: 14px; cursor: pointer; padding-left: 8px;" onclick="document.getElementById('mobileSearchInput').value=''"></i>
+        </div>
+        <div class="mic-btn" id="mobileMicBtn" style="width: 36px; height: 36px;" onclick="startVoiceSearch('mobile')">
+            <i class="fa-solid fa-microphone" style="font-size: 15px;"></i>
+        </div>
+    </div>
+
+    <!-- Main Container -->
+    <div class="main-container">
+        <sidebar>
+            <div class="side-item active" id="side-home" onclick="switchView('home')">
+                <i class="fa-solid fa-house"></i>
+                <span>Home</span>
+            </div>
+            <div class="side-item" id="side-shorts" onclick="openShortsPlayer(0)">
+                <i class="fa-solid fa-bolt"></i>
+                <span>Shorts</span>
+            </div>
+            <div class="side-item" id="side-subscriptions" onclick="switchView('subscriptions')">
+                <i class="fa-solid fa-clapperboard"></i>
+                <span>Subscriptions</span>
+            </div>
+            <div class="side-item" id="side-account" onclick="switchView('account')">
+                <i class="fa-solid fa-user"></i>
+                <span>You</span>
+            </div>
+        </sidebar>
+
+        <div class="content-area">
+            <!-- HOME VIEW -->
+            <div id="homeView" class="view-section active">
+                <div class="chips-bar" id="chipsBar">
+                    <div class="chip active" data-cat="All">All</div>
+                    <div class="chip" data-cat="Music">Music</div>
+                    <div class="chip" data-cat="Gaming">Gaming</div>
+                    <div class="chip" data-cat="Coding">Coding</div>
+                    <div class="chip" data-cat="Study Skills">Study Skills</div>
+                    <div class="chip" data-cat="Audio mixing">Audio mixing</div>
+                    <div class="chip" data-cat="Video editing">Video editing</div>
+                </div>
+
+                <div class="feed-container" id="feedContainer"></div>
+            </div>
+
+            <!-- SEARCH RESULTS VIEW -->
+            <div id="searchView" class="view-section">
+                <h2 id="searchQueryTitle" style="margin-bottom: 14px; font-size: 18px;">Search Results</h2>
+                <div id="searchInfoBox"></div>
+                <div class="search-results-list" id="searchResultsContainer"></div>
+            </div>
+
+            <!-- SUBSCRIPTIONS VIEW (REPLACES HISTORY TAB) -->
+            <div id="subscriptionsView" class="view-section">
+                <div class="section-header-row">
+                    <h2 style="font-size: 20px;">Subscriptions</h2>
+                    <span id="subSelectedLabel" style="font-size: 12px; color: var(--text-secondary);">All Subscribed Channels</span>
+                </div>
+                <div class="subscribed-channels-bar" id="subscribedChannelsBar"></div>
+                <div class="history-list" id="subscriptionsFeedContainer"></div>
+            </div>
+
+            <!-- ACCOUNT VIEW (WITH WATCH HISTORY LINE-BY-LINE) -->
+            <div id="accountView" class="view-section">
+                <div class="account-header">
+                    <div class="account-avatar-large">
+                        <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200" alt="Profile">
+                    </div>
+                    <div class="account-info">
+                        <h1>हरैराम शर्मा</h1>
+                        <p>@Hareramsuperstar • 15.2K subscribers • 12 videos</p>
+                        <div class="account-actions">
+                            <button class="acc-btn acc-btn-primary" onclick="showToast('Studio Dashboard Opened')">Manage videos</button>
+                            <button class="acc-btn" onclick="showToast('Channel Analytics: +24% views')">Analytics</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="margin-top: 22px;">
+                    <div class="section-header-row">
+                        <h3 style="font-size: 18px;"><i class="fa-solid fa-clock-rotate-left" style="margin-right: 8px;"></i>History</h3>
+                        <button class="acc-btn" onclick="clearAllHistory()">Clear all</button>
+                    </div>
+                    <div class="history-list" id="historyListContainer">
+                        <p style="color: var(--text-secondary); font-size: 14px;">No watch history yet. Click on any video or short to watch!</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- DEDICATED INTERACTIVE FULLSCREEN SHORTS PLAYER VIEW -->
+    <div id="shortsView" class="view-section">
+        <div class="shorts-player-stage" id="shortsTouchStage">
+            <div class="shorts-top-controls">
+                <button class="shorts-circle-btn" onclick="goHomeFromPlayer()" title="Back to Home">
+                    <i class="fa-solid fa-arrow-left"></i>
+                </button>
+                <div style="display: flex; gap: 10px;">
+                    <button class="shorts-circle-btn" id="shortsMuteBtn" onclick="toggleShortsMute()" title="Mute / Unmute">
+                        <i class="fa-solid fa-volume-high"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="shorts-play-indicator" id="shortsPlayIndicator">
+                <i class="fa-solid fa-play"></i>
+            </div>
+
+            <video id="shortsVideoPlayer" loop playsinline autoplay onclick="toggleShortsPlayPause()" src="https://www.w3schools.com/html/mov_bbb.mp4"></video>
+
+            <div class="shorts-bottom-overlay">
+                <div class="shorts-channel-row">
+                    <img id="shortPlayerAvatar" src="https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100" alt="Channel">
+                    <span id="shortPlayerChannel">@ChannelName</span>
+                    <button class="shorts-sub-mini" id="shortSubBtn" onclick="toggleShortSubscribe()">Subscribe</button>
+                </div>
+                <p class="shorts-caption" id="shortPlayerTitle">Short Title #shorts</p>
+            </div>
+
+            <div class="shorts-right-actions">
+                <div class="short-action-item" id="shortLikeBtn" onclick="toggleShortLike()">
+                    <div class="short-action-circle"><i class="fa-solid fa-thumbs-up"></i></div>
+                    <span id="shortLikeCount">45K</span>
+                </div>
+                <div class="short-action-item" onclick="showToast('Disliked Short')">
+                    <div class="short-action-circle"><i class="fa-solid fa-thumbs-down"></i></div>
+                    <span>Dislike</span>
+                </div>
+                <div class="short-action-item" onclick="showToast('Comments: 1,240')">
+                    <div class="short-action-circle"><i class="fa-solid fa-comment-dots"></i></div>
+                    <span>1.2K</span>
+                </div>
+                <div class="short-action-item" onclick="showToast('Short link copied!')">
+                    <div class="short-action-circle"><i class="fa-solid fa-share"></i></div>
+                    <span>Share</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="shorts-nav-arrows">
+            <button class="shorts-arrow-btn" onclick="navigateShort(-1)" title="Previous Short">
+                <i class="fa-solid fa-arrow-up"></i>
+            </button>
+            <button class="shorts-arrow-btn" onclick="navigateShort(1)" title="Next Short">
+                <i class="fa-solid fa-arrow-down"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Mobile Bottom Navigation Bar -->
+    <nav class="bottom-nav">
+        <div class="nav-item active" id="nav-home" onclick="switchView('home')">
+            <div class="nav-icon-wrap"><i class="fa-solid fa-house"></i></div>
+            <span>Home</span>
+        </div>
+        <div class="nav-item" id="nav-shorts" onclick="openShortsPlayer(0)">
+            <div class="nav-icon-wrap"><i class="fa-solid fa-bolt"></i></div>
+            <span>Shorts</span>
+        </div>
+        <div class="nav-item" onclick="showToast('Upload Video / Short')">
+            <div class="nav-create-btn"><i class="fa-solid fa-plus"></i></div>
+        </div>
+        <div class="nav-item" id="nav-subscriptions" onclick="switchView('subscriptions')">
+            <div class="nav-icon-wrap"><i class="fa-solid fa-clapperboard"></i></div>
+            <span>Subscriptions</span>
+        </div>
+        <div class="nav-item" id="nav-account" onclick="switchView('account')">
+            <div class="nav-icon-wrap"><i class="fa-solid fa-user"></i></div>
+            <span>You</span>
+        </div>
+    </nav>
+
+    <!-- Adaptive Video Player Modal -->
+    <div id="videoPlayerModal">
+        <button class="close-player-btn" onclick="goHomeFromPlayer()">
+            <i class="fa-solid fa-arrow-left"></i>
+            <span>Home</span>
+        </button>
+
+        <div class="watch-layout">
+            <div class="watch-left">
+                <div class="watch-video-container">
+                    <video id="mainVideoPlayer" controls playsinline autoplay src="https://www.w3schools.com/html/mov_bbb.mp4"></video>
+                </div>
+
+                <div class="watch-details-mobile-wrap">
+                    <div class="watch-title" id="watchVideoTitle">Video Title Here</div>
+                    <div class="watch-actions-bar">
+                        <div class="channel-sub-info">
+                            <div class="channel-avatar">
+                                <img id="watchChannelAvatar" src="https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100" alt="Channel">
+                            </div>
+                            <div>
+                                <h4 id="watchChannelName" style="font-size: 15px;">Channel Name</h4>
+                                <p style="font-size: 12px; color: var(--text-secondary);">15.2K subscribers</p>
+                            </div>
+                            <button class="subscribe-btn" id="subscribeBtn" onclick="toggleSubscribe()" style="margin-left: 10px;">Subscribe</button>
+                        </div>
+
+                        <div class="action-buttons">
+                            <button class="action-btn" id="likeBtn" onclick="toggleLike()"><i class="fa-regular fa-thumbs-up"></i> 1.2K</button>
+                            <button class="action-btn" onclick="showToast('Disliked')"><i class="fa-regular fa-thumbs-down"></i></button>
+                            <button class="action-btn" onclick="showToast('Link copied to clipboard!')"><i class="fa-solid fa-share"></i> Share</button>
+                            <button class="action-btn" onclick="showToast('Downloading offline video...')"><i class="fa-solid fa-download"></i> Download</button>
+                            <button class="action-btn" onclick="showToast('Saved to Watch Later')"><i class="fa-regular fa-bookmark"></i> Save</button>
+                        </div>
+                    </div>
+
+                    <div class="description-box">
+                        <p><strong id="watchVideoStats">12,450 views • Sep 14, 2026</strong></p>
+                        <p style="margin-top: 6px;">Welcome to the official ZetFlix stream! Automatically adapted to your screen and OS for smooth playback.</p>
+                    </div>
+
+                    <div class="comments-section">
+                        <h3 style="font-size: 16px;">13,371 Comments</h3>
+                        <div class="comment-input-box">
+                            <div class="channel-avatar" style="width: 30px; height: 30px;">
+                                <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100" alt="User">
+                            </div>
+                            <input type="text" id="commentInput" placeholder="Add a comment..." onkeydown="if(event.key==='Enter') postComment()">
+                        </div>
+                        <div id="commentsList" style="margin-top: 16px; display: flex; flex-direction: column; gap: 14px;">
+                            <div style="display: flex; gap: 10px;">
+                                <div class="channel-avatar" style="width: 30px; height: 30px;">
+                                    <img src="https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100" alt="User">
+                                </div>
+                                <div>
+                                    <p style="font-size: 13px; font-weight: 600;">@Hareramsuperstar <span style="font-size: 11px; color: var(--text-secondary); font-weight: 400;">2 hours ago</span></p>
+                                    <p style="font-size: 13px; margin-top: 2px;">Laptop, Android aur iPhone sab par ekdum mast chal raha hai!</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="watch-right">
+                <h3 style="font-size: 16px; margin-bottom: 4px;">Up Next</h3>
+                <div class="recommendation-card" onclick="openVideoPlayer('Phonk Beat Composition in Hindi', 'MrHareramfhonk', 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400', '45K views • 1 week ago', false)">
+                    <div class="recommendation-thumb">
+                        <img src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=400" alt="Rec">
+                    </div>
+                    <div>
+                        <h4 style="font-size: 14px; line-height: 18px; margin-bottom: 4px;">Phonk Beat Composition in Hindi</h4>
+                        <p style="font-size: 12px; color: var(--text-secondary);">MrHareramfhonk</p>
+                        <p style="font-size: 12px; color: var(--text-secondary);">45K views • 1 week ago</p>
+                    </div>
+                </div>
+                <div class="recommendation-card" onclick="openVideoPlayer('React Native App Calculator', 'OM EDUCATION', 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=400', '12K views • 3 days ago', false)">
+                    <div class="recommendation-thumb">
+                        <img src="https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=400" alt="Rec">
+                    </div>
+                    <div>
+                        <h4 style="font-size: 14px; line-height: 18px; margin-bottom: 4px;">React Native App Calculator</h4>
+                        <p style="font-size: 12px; color: var(--text-secondary);">OM EDUCATION</p>
+                        <p style="font-size: 12px; color: var(--text-secondary);">12K views • 3 days ago</p>
+                    </div>
+                </div>
+                <div class="recommendation-card" onclick="openVideoPlayer('Free Fire Tournament Grand Finals Highlights', 'H-K GAMEING', 'https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400', '320K views • 2 weeks ago', false)">
+                    <div class="recommendation-thumb">
+                        <img src="https://images.unsplash.com/photo-1542751371-adc38448a05e?w=400" alt="Rec">
+                    </div>
+                    <div>
+                        <h4 style="font-size: 14px; line-height: 18px; margin-bottom: 4px;">Free Fire Tournament Grand Finals Highlights</h4>
+                        <p style="font-size: 12px; color: var(--text-secondary);">H-K GAMEING</p>
+                        <p style="font-size: 12px; color: var(--text-secondary);">320K views • 2 weeks ago</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-msg" id="toastMsg">Notification</div>
+
+    <script>
+        /* ==========================================================================
+           1. AUTOMATIC DEVICE & OS DETECTION ENGINE (LAPTOP / ANDROID / iOS)
+           ========================================================================== */
+        let manualOverrideOS = null;
+        let lastFormFactor = null;
+
+        function getShortsCountForViewport() {
+            return 4;
+        }
+
+        function detectAndApplyDeviceEnvironment() {
+            const ua = navigator.userAgent || navigator.vendor || window.opera;
+            const width = window.innerWidth;
+            const body = document.body;
+
+            body.classList.remove('os-ios', 'os-android', 'os-desktop', 'device-mobile', 'device-tablet', 'device-desktop');
+
+            const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            const isAndroid = /android/i.test(ua);
+
+            let activeOS = 'desktop';
+            if (manualOverrideOS) {
+                activeOS = manualOverrideOS;
+            } else if (isIOS) {
+                activeOS = 'ios';
+            } else if (isAndroid) {
+                activeOS = 'android';
+            } else if (width <= 768) {
+                activeOS = 'android';
+            }
+
+            body.classList.add(`os-${activeOS}`);
+
+            let formFactor = 'Desktop';
+            if (width <= 768) {
+                body.classList.add('device-mobile');
+                formFactor = 'Mobile';
+            } else if (width <= 1060) {
+                body.classList.add('device-tablet');
+                formFactor = 'Tablet';
+            } else {
+                body.classList.add('device-desktop');
+                formFactor = 'Laptop / PC';
+            }
+
+            const badgeIcon = document.getElementById('deviceBadgeIcon');
+            const badgeText = document.getElementById('deviceBadgeText');
+
+            if (activeOS === 'ios') {
+                badgeIcon.className = 'fa-brands fa-apple';
+                badgeText.innerText = `iOS (${formFactor})`;
+            } else if (activeOS === 'android') {
+                badgeIcon.className = 'fa-brands fa-android';
+                badgeText.innerText = `Android (${formFactor})`;
+            } else {
+                badgeIcon.className = 'fa-solid fa-laptop';
+                badgeText.innerText = `${formFactor}`;
+            }
+
+            if (lastFormFactor !== null && lastFormFactor !== formFactor && typeof renderHomeFeed === 'function') {
+                renderHomeFeed(activeCategory);
+            }
+            lastFormFactor = formFactor;
+        }
+
+        function cycleSimulatedOS() {
+            if (manualOverrideOS === null) {
+                manualOverrideOS = 'ios';
+                showToast('Switched Theme: iPhone (iOS Glass UI)');
+            } else if (manualOverrideOS === 'ios') {
+                manualOverrideOS = 'android';
+                showToast('Switched Theme: Android (Material You UI)');
+            } else {
+                manualOverrideOS = null;
+                showToast('Switched to Auto Device Detection');
+            }
+            detectAndApplyDeviceEnvironment();
+        }
+
+        window.addEventListener('resize', detectAndApplyDeviceEnvironment);
+
+        /* ==========================================================================
+           2. MASTER CONTENT DATABASE (VIDEOS, SHORTS & QUICK INFO NOTES)
+           ========================================================================== */
+        const allPlatformContent = [
+            { title: "How I Upload Shorts Like a PRO 🚀 Secrets Nobody Tells!", channel: "Grow in tube", avatar: "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100", thumb: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=600", stats: "2M views • 7 months ago", duration: "12:45", category: "Video editing", isShort: false, info: "Vertical 9:16 framing, strong first 2 seconds hook, and clean captions improve Shorts retention." },
+            { title: "Yeshanagula | The Paradise | Nani", channel: "Saregama Telugu", avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100", thumb: "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=600", stats: "84M views • 13 days ago", duration: "04:18", category: "Music", isShort: false, info: "Official music track featured under ZetFlix Music." },
+            { title: "Phonk Beat Composition in Hindi & Beat Secrets", channel: "MrHareramfhonk", avatar: "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100", thumb: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600", stats: "45K views • 1 week ago", duration: "09:32", category: "Audio mixing", isShort: false, info: "Phonk beats rely on punchy cowbells, sidechained 808 bass, and dark rhythmic grooves." },
+            { title: "HTML & CSS Complete Website Design Tutorial", channel: "OM EDUCATION", avatar: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100", thumb: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=600", stats: "85K views • 5 days ago", duration: "24:10", category: "Coding", isShort: false, info: "HTML structures web pages while CSS controls layout, colors, flexbox, and responsive grids." },
+            { title: "Free Fire Tournament Grand Finals Highlights", channel: "H-K GAMEING", avatar: "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100", thumb: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=600", stats: "320K views • 2 weeks ago", duration: "15:04", category: "Gaming", isShort: false, info: "Squad coordination, positioning, and endgame zone control in ranked & tournament matches." },
+            { title: "Drift Phonk Music Mix 2026 (Bass Boosted)", channel: "MrHareramfhonk", avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100", thumb: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600", stats: "1.2M views • 1 month ago", duration: "31:20", category: "Music", isShort: false, info: "High-energy bass-boosted Phonk mix designed for driving, edits, and workout sessions." },
+            { title: "Python Programming Basics for Students", channel: "OM EDUCATION", avatar: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100", thumb: "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=600", stats: "95K views • 4 days ago", duration: "18:50", category: "Study Skills", isShort: false, info: "Python uses clean indentation and simple syntax for variables, loops, functions, and scripts." },
+
+            // Shorts
+            { title: "Free Fire Pro Trick #shorts", channel: "H-K GAMEING", avatar: "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100", thumb: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=500", videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4", stats: "450K views", likes: "45K", category: "Gaming", isShort: true, info: "Quick movement and cover-peeking tip for Clash Squad and Battle Royale." },
+            { title: "Calculator App in React Native #shorts", channel: "OM EDUCATION", avatar: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100", thumb: "https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=500", videoUrl: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", stats: "12K views", likes: "2.4K", category: "Coding", isShort: true, info: "Building interactive mobile UI buttons and state handling in React Native." },
+            { title: "Insane Phonk Bass Drop 🔊 #shorts", channel: "MrHareramfhonk", avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100", thumb: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500", videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4", stats: "89K views", likes: "18K", category: "Music", isShort: true, info: "Short phonk bass drop preview with heavy low-end punch." },
+            { title: "YouTube Clone in HTML & CSS #shorts", channel: "OM EDUCATION", avatar: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100", thumb: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=500", videoUrl: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", stats: "34K views", likes: "6.1K", category: "Coding", isShort: true, info: "Responsive video card grid and top header layout in HTML and CSS." },
+            { title: "Coding Journey as a Developer #shorts", channel: "हरैराम शर्मा", avatar: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100", thumb: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=500", videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4", stats: "150K views", likes: "32K", category: "Study Skills", isShort: true, info: "Daily practice on web and app prototypes builds strong problem-solving skills." },
+            { title: "Night Drift Car Edit 4K #shorts", channel: "AutoPhonk", avatar: "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100", thumb: "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=500", videoUrl: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", stats: "620K views", likes: "94K", category: "Video editing", isShort: true, info: "Beat-synced cuts and color grading for short night drift edits." },
+            { title: "5 Study Hacks for Exam Toppers #shorts", channel: "Grow in tube", avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100", thumb: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=500", videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4", stats: "280K views", likes: "41K", category: "Study Skills", isShort: true, info: "Active recall, short notes, and timed revision blocks boost exam accuracy." },
+            { title: "FL Studio Bass Boost Secret #shorts", channel: "MrHareramfhonk", avatar: "https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100", thumb: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500", videoUrl: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4", stats: "77K views", likes: "11K", category: "Audio mixing", isShort: true, info: "EQ clean-up and soft clipping keep bass loud without distortion." }
+        ];
+
+        const sponsoredAdsDatabase = [
+            {
+                sponsor: "ZetFlix Pro Studio",
+                title: "Edit 4K Videos & Shorts 10x Faster with AI Auto-Captions!",
+                desc: "Try ZetFlix Creator Suite free for 30 days on Laptop, Android, and iPhone.",
+                thumb: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=600",
+                cta: "Try Free"
+            },
+            {
+                sponsor: "GameBoost Pro",
+                title: "Zero Lag Gaming Mode — Ultra FPS & Low Ping for Mobile Gamers",
+                desc: "Dominate every match with instant touch response and battery saver.",
+                thumb: "https://images.unsplash.com/photo-1542751371-adc38448a05e?w=600",
+                cta: "Install Now"
+            },
+            {
+                sponsor: "BeatMaker Cloud",
+                title: "50,000+ Royalty-Free Phonk & Lo-Fi Beats for Creators",
+                desc: "Download studio-quality stems and loops directly to your phone or PC.",
+                thumb: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600",
+                cta: "Explore Beats"
+            }
+        ];
+
+        let subscribedChannelsSet = new Set(["MrHareramfhonk", "OM EDUCATION", "H-K GAMEING"]);
+        let selectedSubscriptionFilter = "All";
+        let watchHistoryArray = [];
+        let activeCategory = 'All';
+        let feedCycleIndex = 0;
+
+        /* ==========================================================================
+           3. MIXED HOME FEED RENDERING (VIDEOS + BALANCED SHORTS SHELVES + ADS)
+           ========================================================================== */
+        function renderHomeFeed(category = 'All') {
+            const feedContainer = document.getElementById('feedContainer');
+            feedContainer.innerHTML = '';
+            feedCycleIndex = 0;
+
+            appendMixedFeedBlock(category);
+            appendMixedFeedBlock(category);
+        }
+
+        function appendMixedFeedBlock(category = activeCategory) {
+            const feedContainer = document.getElementById('feedContainer');
+            const videosPool = allPlatformContent.filter(item => !item.isShort && (category === 'All' || item.category === category));
+            const shortsPool = allPlatformContent.filter(item => item.isShort);
+            const shortsPerShelf = getShortsCountForViewport();
+
+            const getVideosSlice = (offset, count) => {
+                if (videosPool.length === 0) return [];
+                const result = [];
+                for (let i = 0; i < count; i++) {
+                    result.push(videosPool[(offset + i) % videosPool.length]);
+                }
+                return result;
+            };
+
+            const getShortsSlice = (offset, count) => {
+                const result = [];
+                for (let i = 0; i < count; i++) {
+                    result.push(shortsPool[(offset + i) % shortsPool.length]);
+                }
+                return result;
+            };
+
+            const baseOffset = feedCycleIndex * 3;
+            const shelfOffset1 = feedCycleIndex * shortsPerShelf;
+            const shelfOffset2 = feedCycleIndex * shortsPerShelf + 2;
+
+            const vRow1 = getVideosSlice(baseOffset, 3);
+            if (vRow1.length > 0) feedContainer.appendChild(createVideoGridElement(vRow1));
+
+            feedContainer.appendChild(createShortsShelfElement(getShortsSlice(shelfOffset1, shortsPerShelf), shelfOffset1));
+
+            const adItem = sponsoredAdsDatabase[feedCycleIndex % sponsoredAdsDatabase.length];
+            feedContainer.appendChild(createSponsoredAdElement(adItem));
+
+            const vRow2 = getVideosSlice(baseOffset + 3, 3);
+            if (vRow2.length > 0) feedContainer.appendChild(createVideoGridElement(vRow2));
+
+            feedContainer.appendChild(createShortsShelfElement(getShortsSlice(shelfOffset2, shortsPerShelf), shelfOffset2));
+
+            const vRow3 = getVideosSlice(baseOffset + 1, 3);
+            if (vRow3.length > 0) feedContainer.appendChild(createVideoGridElement(vRow3));
+
+            feedCycleIndex++;
+        }
+
+        function createShortsShelfElement(shortsList, startShortIdx) {
+            const shortsPool = allPlatformContent.filter(item => item.isShort);
+            const shortsShelf = document.createElement('div');
+            shortsShelf.className = 'shorts-shelf';
+            shortsShelf.innerHTML = `
+                <div class="shorts-header" style="justify-content: space-between;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <i class="fa-solid fa-bolt"></i>
+                        <h2>Shorts</h2>
+                    </div>
+                    <span onclick="openShortsPlayer(${startShortIdx % shortsPool.length})" style="font-size: 13px; color: #3ea6ff; font-weight: 600; cursor: pointer;">Play All <i class="fa-solid fa-play" style="font-size: 11px;"></i></span>
+                </div>
+                <div class="shorts-grid">
+                    ${shortsList.map((s) => {
+                        const realIdx = shortsPool.findIndex(item => item.title === s.title);
+                        return `
+                        <div class="short-card" onclick="openShortsPlayer(${realIdx >= 0 ? realIdx : 0})">
+                            <div class="short-thumbnail">
+                                <img src="${s.thumb}" alt="Short" loading="lazy">
+                            </div>
+                            <div class="short-meta-below">
+                                <h4>${s.title}</h4>
+                                <p>${s.stats}</p>
+                            </div>
+                        </div>
+                    `}).join('')}
+                </div>
+            `;
+            return shortsShelf;
+        }
+
+        function createSponsoredAdElement(ad) {
+            const adCard = document.createElement('div');
+            adCard.className = 'sponsored-ad-card';
+            adCard.innerHTML = `
+                <div class="ad-media">
+                    <img src="${ad.thumb}" alt="Sponsored Ad" loading="lazy">
+                </div>
+                <div class="ad-content">
+                    <div class="ad-badge-row">
+                        <span class="ad-pill">Sponsored</span>
+                        <span>• ${ad.sponsor}</span>
+                    </div>
+                    <h3>${ad.title}</h3>
+                    <p>${ad.desc}</p>
+                    <button class="ad-cta-btn" onclick="showToast('Opening ${escapeQuotes(ad.sponsor)}...')">
+                        ${ad.cta} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size: 11px;"></i>
+                    </button>
+                </div>
+            `;
+            return adCard;
+        }
+
+        function createVideoGridElement(videoList) {
+            const grid = document.createElement('div');
+            grid.className = 'row-grid';
+            grid.innerHTML = videoList.map(v => `
+                <div class="video-card" onclick="openVideoPlayer('${escapeQuotes(v.title)}', '${escapeQuotes(v.channel)}', '${v.thumb}', '${v.stats}', false, '${escapeQuotes(v.avatar || '')}')">
+                    <div class="thumbnail">
+                        <img src="${v.thumb}" alt="Thumbnail" loading="lazy">
+                        <span class="duration-badge">${v.duration || '10:15'}</span>
+                    </div>
+                    <div class="video-info-container">
+                        <div class="channel-avatar">
+                            <img src="${v.avatar}" alt="Avatar">
+                        </div>
+                        <div class="video-details">
+                            <h3>${v.title}</h3>
+                            <p>${v.channel} • ${v.stats}</p>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+            return grid;
+        }
+
+        function escapeQuotes(str) {
+            return String(str || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        }
+
+        document.querySelectorAll('.chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                document.querySelector('.chip.active').classList.remove('active');
+                chip.classList.add('active');
+                activeCategory = chip.dataset.cat;
+                renderHomeFeed(activeCategory);
+            });
+        });
+
+        /* ==========================================================================
+           4. NAVIGATION, SAFE PLAYER EXIT & FULLSCREEN SHORTS PLAYER ENGINE
+           ========================================================================== */
+        let currentShortIndex = 0;
+
+        function goHomeFromPlayer() {
+            closeVideoPlayer();
+            switchView('home');
+        }
+
+        function switchView(viewName) {
+            document.querySelectorAll('.view-section').forEach(sec => sec.classList.remove('active'));
+            document.querySelectorAll('.side-item, .nav-item').forEach(el => el.classList.remove('active'));
+            closeVideoPlayer();
+
+            const shortsVid = document.getElementById('shortsVideoPlayer');
+            if (viewName !== 'shorts' && shortsVid) {
+                shortsVid.pause();
+            }
+
+            if (viewName === 'home') {
+                document.getElementById('homeView').classList.add('active');
+                document.getElementById('side-home')?.classList.add('active');
+                document.getElementById('nav-home')?.classList.add('active');
+            } else if (viewName === 'shorts') {
+                document.getElementById('shortsView').classList.add('active');
+                document.getElementById('side-shorts')?.classList.add('active');
+                document.getElementById('nav-shorts')?.classList.add('active');
+            } else if (viewName === 'search') {
+                document.getElementById('searchView').classList.add('active');
+            } else if (viewName === 'subscriptions') {
+                document.getElementById('subscriptionsView').classList.add('active');
+                document.getElementById('side-subscriptions')?.classList.add('active');
+                document.getElementById('nav-subscriptions')?.classList.add('active');
+                renderSubscriptionsView();
+            } else if (viewName === 'account') {
+                document.getElementById('accountView').classList.add('active');
+                document.getElementById('side-account')?.classList.add('active');
+                document.getElementById('nav-account')?.classList.add('active');
+                renderHistory();
+            }
+            if (viewName !== 'shorts') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        }
+
+        function openShortsPlayer(index = 0) {
+            const shortsPool = allPlatformContent.filter(item => item.isShort);
+            if (shortsPool.length === 0) return;
+
+            currentShortIndex = ((index % shortsPool.length) + shortsPool.length) % shortsPool.length;
+            switchView('shorts');
+            loadActiveShort();
+        }
+
+        function loadActiveShort() {
+            const shortsPool = allPlatformContent.filter(item => item.isShort);
+            const shortData = shortsPool[currentShortIndex];
+            if (!shortData) return;
+
+            const now = new Date();
+            watchHistoryArray.unshift({
+                title: shortData.title,
+                channel: shortData.channel,
+                thumbUrl: shortData.thumb,
+                avatar: shortData.avatar,
+                stats: shortData.stats,
+                isShort: true,
+                dateObj: now,
+                time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            });
+
+            document.getElementById('shortPlayerTitle').innerText = shortData.title;
+            document.getElementById('shortPlayerChannel').innerText = '@' + shortData.channel.replace(/\s+/g, '');
+            document.getElementById('shortPlayerAvatar').src = shortData.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100';
+            document.getElementById('shortLikeCount').innerText = shortData.likes || '25K';
+
+            document.getElementById('shortLikeBtn').classList.remove('active');
+            const subBtn = document.getElementById('shortSubBtn');
+            if (subscribedChannelsSet.has(shortData.channel)) {
+                subBtn.classList.add('subscribed');
+                subBtn.innerText = 'Subscribed ✓';
+            } else {
+                subBtn.classList.remove('subscribed');
+                subBtn.innerText = 'Subscribe';
+            }
+
+            const vid = document.getElementById('shortsVideoPlayer');
+            vid.src = shortData.videoUrl || 'https://www.w3schools.com/html/mov_bbb.mp4';
+            vid.play().catch(() => {
+                vid.muted = true;
+                updateShortsMuteIcon();
+                vid.play().catch(() => {});
+            });
+        }
+
+        function navigateShort(step) {
+            const shortsPool = allPlatformContent.filter(item => item.isShort);
+            currentShortIndex = (currentShortIndex + step + shortsPool.length) % shortsPool.length;
+            loadActiveShort();
+        }
+
+        function toggleShortsPlayPause() {
+            const vid = document.getElementById('shortsVideoPlayer');
+            const indicator = document.getElementById('shortsPlayIndicator');
+            if (vid.paused) {
+                vid.play();
+                indicator.innerHTML = '<i class="fa-solid fa-play"></i>';
+            } else {
+                vid.pause();
+                indicator.innerHTML = '<i class="fa-solid fa-pause"></i>';
+            }
+            indicator.classList.add('visible');
+            setTimeout(() => indicator.classList.remove('visible'), 550);
+        }
+
+        function toggleShortsMute() {
+            const vid = document.getElementById('shortsVideoPlayer');
+            vid.muted = !vid.muted;
+            updateShortsMuteIcon();
+        }
+
+        function updateShortsMuteIcon() {
+            const vid = document.getElementById('shortsVideoPlayer');
+            const btn = document.getElementById('shortsMuteBtn');
+            btn.innerHTML = vid.muted
+                ? '<i class="fa-solid fa-volume-xmark"></i>'
+                : '<i class="fa-solid fa-volume-high"></i>';
+        }
+
+        function toggleShortLike() {
+            const btn = document.getElementById('shortLikeBtn');
+            btn.classList.toggle('active');
+            if (btn.classList.contains('active')) {
+                showToast('Liked Short ❤️');
+            }
+        }
+
+        function toggleShortSubscribe() {
+            const shortsPool = allPlatformContent.filter(item => item.isShort);
+            const shortData = shortsPool[currentShortIndex];
+            if (!shortData) return;
+
+            const btn = document.getElementById('shortSubBtn');
+            if (subscribedChannelsSet.has(shortData.channel)) {
+                subscribedChannelsSet.delete(shortData.channel);
+                btn.classList.remove('subscribed');
+                btn.innerText = 'Subscribe';
+                showToast('Unsubscribed');
+            } else {
+                subscribedChannelsSet.add(shortData.channel);
+                btn.classList.add('subscribed');
+                btn.innerText = 'Subscribed ✓';
+                showToast('Subscribed!');
+            }
+        }
+
+        let touchStartY = 0;
+        const shortsStage = document.getElementById('shortsTouchStage');
+        shortsStage.addEventListener('touchstart', (e) => {
+            touchStartY = e.changedTouches[0].screenY;
+        }, { passive: true });
+
+        shortsStage.addEventListener('touchend', (e) => {
+            const touchEndY = e.changedTouches[0].screenY;
+            const deltaY = touchStartY - touchEndY;
+            if (Math.abs(deltaY) > 45) {
+                navigateShort(deltaY > 0 ? 1 : -1);
+            }
+        }, { passive: true });
+
+        let wheelLock = false;
+        document.getElementById('shortsView').addEventListener('wheel', (e) => {
+            if (wheelLock) return;
+            if (Math.abs(e.deltaY) > 25) {
+                wheelLock = true;
+                navigateShort(e.deltaY > 0 ? 1 : -1);
+                setTimeout(() => { wheelLock = false; }, 450);
+            }
+        }, { passive: true });
+
+        window.addEventListener('keydown', (e) => {
+            if (!document.getElementById('shortsView').classList.contains('active')) return;
+            if (e.key === 'ArrowDown') navigateShort(1);
+            if (e.key === 'ArrowUp') navigateShort(-1);
+        });
+
+        /* ==========================================================================
+           5. SUBSCRIPTIONS VIEW (SUBSCRIBED CHANNELS + THEIR VIDEOS & SHORTS)
+           ========================================================================== */
+        function renderSubscriptionsView() {
+            const bar = document.getElementById('subscribedChannelsBar');
+            const feed = document.getElementById('subscriptionsFeedContainer');
+            const label = document.getElementById('subSelectedLabel');
+
+            const channelsList = Array.from(subscribedChannelsSet);
+
+            if (channelsList.length === 0) {
+                bar.innerHTML = '';
+                label.innerText = '0 Subscribed Channels';
+                feed.innerHTML = '<p style="color: var(--text-secondary); font-size: 14px;">Abhi kisi channel ko subscribe nahi kiya gaya hai. Kisi bhi video ya short par Subscribe dabayein.</p>';
+                return;
+            }
+
+            if (selectedSubscriptionFilter !== 'All' && !subscribedChannelsSet.has(selectedSubscriptionFilter)) {
+                selectedSubscriptionFilter = 'All';
+            }
+
+            const getChannelAvatar = (chName) => {
+                const found = allPlatformContent.find(item => item.channel === chName);
+                return found?.avatar || 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?w=100';
+            };
+
+            bar.innerHTML = `
+                <div class="sub-channel-chip ${selectedSubscriptionFilter === 'All' ? 'active' : ''}" onclick="selectSubscriptionFilter('All')">
+                    <div style="width:46px; height:46px; border-radius:50%; background:var(--bg-elevated); display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px;">ALL</div>
+                    <span>All (${channelsList.length})</span>
+                </div>
+                ${channelsList.map(ch => `
+                    <div class="sub-channel-chip ${selectedSubscriptionFilter === ch ? 'active' : ''}" onclick="selectSubscriptionFilter('${escapeQuotes(ch)}')">
+                        <img src="${getChannelAvatar(ch)}" alt="${escapeQuotes(ch)}">
+                        <span>${ch}</span>
+                    </div>
+                `).join('')}
+            `;
+
+            label.innerText = selectedSubscriptionFilter === 'All'
+                ? `${channelsList.length} Subscribed Channels`
+                : `Channel: ${selectedSubscriptionFilter}`;
+
+            const matchingItems = allPlatformContent.filter(item => {
+                if (!subscribedChannelsSet.has(item.channel)) return false;
+                if (selectedSubscriptionFilter === 'All') return true;
+                return item.channel === selectedSubscriptionFilter;
+            });
+
+            if (matchingItems.length === 0) {
+                feed.innerHTML = '<p style="color: var(--text-secondary); font-size: 14px;">Is channel ke videos jald aayenge.</p>';
+                return;
+            }
+
+            feed.innerHTML = matchingItems.map(item => `
+                <div class="compact-list-item" onclick="${item.isShort
+                    ? `openShortsPlayer(${allPlatformContent.filter(s => s.isShort).findIndex(s => s.title === item.title)})`
+                    : `openVideoPlayer('${escapeQuotes(item.title)}', '${escapeQuotes(item.channel)}', '${item.thumb}', '${item.stats}', false, '${escapeQuotes(item.avatar || '')}')`}">
+                    <div class="compact-thumb ${item.isShort ? 'short-thumb' : ''}">
+                        <img src="${item.thumb}" alt="Thumb">
+                    </div>
+                    <div class="compact-info">
+                        <h4>${item.title}</h4>
+                        <p>${item.channel} • ${item.stats}</p>
+                        <p style="margin-top: 4px; font-size: 11px; color: #888;">${item.isShort ? 'Short Video' : 'Video'}</p>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function selectSubscriptionFilter(ch) {
+            selectedSubscriptionFilter = ch;
+            renderSubscriptionsView();
+        }
+
+        /* ==========================================================================
+           6. SMART SEARCH (VIDEOS, SHORTS & INFO) + VOICE RECOGNITION
+           ========================================================================== */
+        function toggleMobileSearch(show) {
+            const overlay = document.getElementById('mobileSearchOverlay');
+            if (show) {
+                overlay.classList.add('active');
+                document.getElementById('mobileSearchInput').focus();
+            } else {
+                overlay.classList.remove('active');
+            }
+        }
+
+        function handleSearchKey(event, source) {
+            if (event.key === 'Enter') {
+                executeSearch(source);
+            }
+        }
+
+        function executeSearch(source = 'desktop') {
+            const inputEl = source === 'mobile' ? document.getElementById('mobileSearchInput') : document.getElementById('desktopSearchInput');
+            const rawQuery = inputEl.value.trim();
+            const query = rawQuery.toLowerCase();
+            if (!query) return;
+
+            document.getElementById('desktopSearchInput').value = rawQuery;
+            document.getElementById('mobileSearchInput').value = rawQuery;
+            toggleMobileSearch(false);
+
+            document.getElementById('searchQueryTitle').innerText = `Results for "${rawQuery}"`;
+            const infoBox = document.getElementById('searchInfoBox');
+            const container = document.getElementById('searchResultsContainer');
+            container.innerHTML = '';
+            infoBox.innerHTML = '';
+
+            const keywords = query.split(/\s+/).filter(Boolean);
+            let scoredResults = allPlatformContent.map(item => {
+                let score = 0;
+                const itemText = (item.title + " " + item.channel + " " + item.category + " " + (item.info || "")).toLowerCase();
+                keywords.forEach(kw => {
+                    if (itemText.includes(kw)) score += 1;
+                });
+                return { item, score };
+            });
+
+            let filtered = scoredResults.filter(res => res.score > 0).sort((a, b) => b.score - a.score);
+
+            if (filtered.length > 0 && filtered[0].item.info) {
+                infoBox.innerHTML = `
+                    <div class="info-answer-card">
+                        <h4><i class="fa-solid fa-circle-info" style="margin-right: 6px;"></i>Jankari: ${escapeQuotes(filtered[0].item.title)}</h4>
+                        <p>${filtered[0].item.info}</p>
+                    </div>
+                `;
+            }
+
+            if (filtered.length === 0) {
+                document.getElementById('searchQueryTitle').innerText = `"${rawQuery}" ke liye related videos & shorts:`;
+                filtered = allPlatformContent.slice(0, 6).map(item => ({ item, score: 1 }));
+            }
+
+            filtered.forEach(res => {
+                const item = res.item;
+                const card = document.createElement('div');
+                card.className = 'compact-list-item';
+                card.onclick = () => {
+                    if (item.isShort) {
+                        const shortsPool = allPlatformContent.filter(s => s.isShort);
+                        const sIdx = shortsPool.findIndex(s => s.title === item.title);
+                        openShortsPlayer(sIdx >= 0 ? sIdx : 0);
+                    } else {
+                        openVideoPlayer(item.title, item.channel, item.thumb, item.stats, false, item.avatar || '');
+                    }
+                };
+                card.innerHTML = `
+                    <div class="compact-thumb ${item.isShort ? 'short-thumb' : ''}">
+                        <img src="${item.thumb}" alt="Thumbnail">
+                    </div>
+                    <div class="compact-info">
+                        <h4>${item.title}</h4>
+                        <p>${item.channel} • ${item.stats}</p>
+                        ${item.info ? `<p style="margin-top: 4px; color: #bbb;">${item.info}</p>` : ''}
+                        <p style="margin-top: 4px; font-size: 11px; color: #888;">${item.isShort ? 'Short Video' : 'Video'}</p>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+
+            switchView('search');
+        }
+
+        function startVoiceSearch(source) {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                showToast("Voice search is not supported in this browser");
+                return;
+            }
+
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'en-IN';
+            const micBtn = document.getElementById(source === 'mobile' ? 'mobileMicBtn' : 'desktopMicBtn');
+            const inputEl = document.getElementById(source === 'mobile' ? 'mobileSearchInput' : 'desktopSearchInput');
+
+            recognition.onstart = () => {
+                micBtn.style.backgroundColor = '#ff0000';
+                inputEl.placeholder = "Listening...";
+            };
+
+            recognition.onresult = (event) => {
+                inputEl.value = event.results[0][0].transcript;
+                executeSearch(source);
+            };
+
+            recognition.onerror = () => {
+                showToast("Could not hear clearly. Try again.");
+            };
+
+            recognition.onend = () => {
+                micBtn.style.backgroundColor = '';
+                inputEl.placeholder = source === 'mobile' ? "Search ZetFlix" : "Search";
+            };
+
+            recognition.start();
+        }
+
+        /* ==========================================================================
+           7. VIDEO PLAYER MODAL & WATCH HISTORY (ON ACCOUNT PAGE)
+           ========================================================================== */
+        function openVideoPlayer(title, channel, thumbUrl, stats, isShort = false, avatarUrl = '') {
+            const now = new Date();
+            watchHistoryArray.unshift({
+                title,
+                channel,
+                thumbUrl,
+                avatar: avatarUrl,
+                stats,
+                isShort,
+                dateObj: now,
+                time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            });
+
+            document.getElementById('watchVideoTitle').innerText = title;
+            document.getElementById('watchChannelName').innerText = channel;
+            document.getElementById('watchVideoStats').innerText = stats;
+            if (avatarUrl) {
+                document.getElementById('watchChannelAvatar').src = avatarUrl;
+            }
+
+            const subBtn = document.getElementById('subscribeBtn');
+            if (subscribedChannelsSet.has(channel)) {
+                subBtn.classList.add('subscribed');
+                subBtn.innerText = 'Subscribed ✓';
+            } else {
+                subBtn.classList.remove('subscribed');
+                subBtn.innerText = 'Subscribe';
+            }
+
+            const likeBtn = document.getElementById('likeBtn');
+            likeBtn.classList.remove('liked');
+            likeBtn.innerHTML = '<i class="fa-regular fa-thumbs-up"></i> 1.2K';
+
+            const modal = document.getElementById('videoPlayerModal');
+            modal.style.display = 'block';
+            modal.scrollTop = 0;
+
+            const player = document.getElementById('mainVideoPlayer');
+            player.play().catch(() => {});
+        }
+
+        function closeVideoPlayer() {
+            const modal = document.getElementById('videoPlayerModal');
+            modal.style.display = 'none';
+            const player = document.getElementById('mainVideoPlayer');
+            player.pause();
+        }
+
+        function toggleSubscribe() {
+            const channel = document.getElementById('watchChannelName').innerText;
+            const btn = document.getElementById('subscribeBtn');
+            if (subscribedChannelsSet.has(channel)) {
+                subscribedChannelsSet.delete(channel);
+                btn.classList.remove('subscribed');
+                btn.innerText = 'Subscribe';
+                showToast('Unsubscribed');
+            } else {
+                subscribedChannelsSet.add(channel);
+                btn.classList.add('subscribed');
+                btn.innerText = 'Subscribed ✓';
+                showToast('Subscribed to channel!');
+            }
+        }
+
+        function toggleLike() {
+            const btn = document.getElementById('likeBtn');
+            if (btn.classList.contains('liked')) {
+                btn.classList.remove('liked');
+                btn.innerHTML = '<i class="fa-regular fa-thumbs-up"></i> 1.2K';
+            } else {
+                btn.classList.add('liked');
+                btn.innerHTML = '<i class="fa-solid fa-thumbs-up"></i> 1.2K';
+                showToast('Added to Liked Videos');
+            }
+        }
+
+        function postComment() {
+            const input = document.getElementById('commentInput');
+            const text = input.value.trim();
+            if (!text) return;
+
+            const list = document.getElementById('commentsList');
+            const newComment = document.createElement('div');
+            newComment.style.cssText = 'display: flex; gap: 10px;';
+            newComment.innerHTML = `
+                <div class="channel-avatar" style="width: 30px; height: 30px;">
+                    <img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=100" alt="User">
+                </div>
+                <div>
+                    <p style="font-size: 13px; font-weight: 600;">@Hareramsuperstar <span style="font-size: 11px; color: var(--text-secondary); font-weight: 400;">Just now</span></p>
+                    <p style="font-size: 13px; margin-top: 2px;">${text}</p>
+                </div>
+            `;
+            list.prepend(newComment);
+            input.value = '';
+            showToast('Comment posted!');
+        }
+
+        function renderHistory() {
+            const container = document.getElementById('historyListContainer');
+            if (watchHistoryArray.length === 0) {
+                container.innerHTML = '<p style="color: var(--text-secondary); font-size: 14px;">No watch history yet. Click on any video or short to add it here!</p>';
+                return;
+            }
+
+            container.innerHTML = '';
+            watchHistoryArray.forEach((item, index) => {
+                const el = document.createElement('div');
+                el.className = 'compact-list-item';
+                el.innerHTML = `
+                    <div class="compact-thumb ${item.isShort ? 'short-thumb' : ''}" onclick="openVideoPlayer('${escapeQuotes(item.title)}', '${escapeQuotes(item.channel)}', '${item.thumbUrl}', '${item.stats}', ${item.isShort}, '${escapeQuotes(item.avatar || '')}')">
+                        <img src="${item.thumbUrl}" alt="Thumb">
+                    </div>
+                    <div class="compact-info" onclick="openVideoPlayer('${escapeQuotes(item.title)}', '${escapeQuotes(item.channel)}', '${item.thumbUrl}', '${item.stats}', ${item.isShort}, '${escapeQuotes(item.avatar || '')}')">
+                        <h4>${item.title}</h4>
+                        <p>${item.channel} • Watched at ${item.time}</p>
+                    </div>
+                    <button onclick="removeHistoryItem(${index})" style="background:none; border:none; color:var(--text-secondary); cursor:pointer; padding:6px 10px; font-size:16px;"><i class="fa-solid fa-xmark"></i></button>
+                `;
+                container.appendChild(el);
+            });
+        }
+
+        function removeHistoryItem(index) {
+            watchHistoryArray.splice(index, 1);
+            renderHistory();
+        }
+
+        function clearAllHistory() {
+            watchHistoryArray = [];
+            renderHistory();
+            showToast('Watch history cleared');
+        }
+
+        /* ==========================================================================
+           8. INFINITE SCROLL & TOAST HELPER
+           ========================================================================== */
+        let toastTimer = null;
+        function showToast(message) {
+            const toast = document.getElementById('toastMsg');
+            toast.innerText = message;
+            toast.classList.add('show');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove('show');
+            }, 2400);
+        }
+
+        const feedContainer = document.getElementById('feedContainer');
+        window.addEventListener('scroll', () => {
+            if (!document.getElementById('homeView').classList.contains('active')) return;
+            if ((window.innerHeight + window.scrollY) >= document.body.offsetHeight - 400) {
+                if (feedContainer.dataset.loading === "true") return;
+                feedContainer.dataset.loading = "true";
+
+                setTimeout(() => {
+                    appendMixedFeedBlock(activeCategory);
+                    feedContainer.dataset.loading = "false";
+                }, 350);
+            }
+        });
+
+        // Initial Render
+        detectAndApplyDeviceEnvironment();
+        renderHomeFeed('All');
+    </script>
+</body>
+</html>

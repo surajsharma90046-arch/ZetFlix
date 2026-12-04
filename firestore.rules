@@ -1,0 +1,418 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'handle',
+          'avatarUrl',
+          'bannerUrl',
+          'bio',
+          'subscriberCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'handle',
+          'avatarUrl',
+          'bannerUrl',
+          'bio',
+          'subscriberCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.handle is string
+        && data.handle.size() >= 1
+        && data.handle.size() <= 32
+        && data.handle.matches('^[a-zA-Z0-9_]+$')
+        && data.avatarUrl is string
+        && data.avatarUrl.size() <= 500
+        && data.bannerUrl is string
+        && data.bannerUrl.size() <= 500
+        && data.bio is string
+        && data.bio.size() <= 500
+        && data.subscriberCount is int
+        && data.subscriberCount >= 0
+        && data.subscriberCount <= 1000000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'location',
+          'defaultQuality',
+          'interfaceMode',
+          'membershipPlan',
+          'autoplay',
+          'subtitlesEnabled',
+          'stableVolume',
+          'volumeBoost',
+          'shortsMuted',
+          'playbackSpeed',
+          'restrictedMode',
+          'screenTimeLimitMins',
+          'pauseHistory',
+          'privateSubscriptions',
+          'notifyUploads',
+          'notifyLive',
+          'notifyComments',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'location',
+          'defaultQuality',
+          'interfaceMode',
+          'membershipPlan',
+          'autoplay',
+          'subtitlesEnabled',
+          'stableVolume',
+          'volumeBoost',
+          'shortsMuted',
+          'playbackSpeed',
+          'restrictedMode',
+          'screenTimeLimitMins',
+          'pauseHistory',
+          'privateSubscriptions',
+          'notifyUploads',
+          'notifyLive',
+          'notifyComments',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.location is string
+        && data.location.size() >= 1
+        && data.location.size() <= 80
+        && data.defaultQuality in [
+          'Auto',
+          '144p',
+          '240p',
+          '360p',
+          '480p',
+          '720p 60',
+          '1080p 60 HD',
+          '1080p 60 Prime HD'
+        ]
+        && data.interfaceMode in ['auto', 'desktop', 'android', 'ios', 'tablet']
+        && data.membershipPlan in ['none', 'individual', 'family', 'student']
+        && data.autoplay is bool
+        && data.subtitlesEnabled is bool
+        && data.stableVolume is bool
+        && data.volumeBoost is bool
+        && data.shortsMuted is bool
+        && data.playbackSpeed is number
+        && data.playbackSpeed >= 0.125
+        && data.playbackSpeed <= 3.0
+        && data.restrictedMode is bool
+        && data.screenTimeLimitMins is int
+        && data.screenTimeLimitMins >= 0
+        && data.screenTimeLimitMins <= 1440
+        && data.pauseHistory is bool
+        && data.privateSubscriptions is bool
+        && data.notifyUploads is bool
+        && data.notifyLive is bool
+        && data.notifyComments is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideoMetadata(data) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'description',
+          'videoUrl',
+          'thumbnailUrl',
+          'duration',
+          'category',
+          'tags',
+          'isShort',
+          'visibility',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'description',
+          'videoUrl',
+          'thumbnailUrl',
+          'duration',
+          'category',
+          'tags',
+          'isShort',
+          'visibility',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.description is string
+        && data.description.size() <= 2000
+        && data.videoUrl is string
+        && data.videoUrl.size() >= 1
+        && data.videoUrl.size() <= 500
+        && data.thumbnailUrl is string
+        && data.thumbnailUrl.size() <= 500
+        && data.duration is string
+        && data.duration.size() >= 1
+        && data.duration.size() <= 20
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 40
+        && data.tags is list
+        && data.tags.size() <= 10
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        && data.isShort is bool
+        && data.visibility in ['published', 'unlisted', 'private']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchHistoryEntry(data) {
+      return data.keys().hasAll(['id', 'uid', 'videoId', 'title', 'isShort', 'watchedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'videoId', 'title', 'isShort', 'watchedAt'])
+        && isValidId(data.id)
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && isValidId(data.videoId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.isShort is bool
+        && data.watchedAt is timestamp;
+    }
+
+    // Public Creator Profiles (No PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().subscriberCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().subscriberCount == existing().subscriberCount
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'handle',
+          'avatarUrl',
+          'bannerUrl',
+          'bio',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // Private PII & User Settings (Strictly Owner-Only)
+      match /private/{docId} {
+        allow get: if isOwner(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && existing().uid == request.auth.uid;
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateAccount(incoming())
+          && incoming().uid == userId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(docId)
+          && docId == 'account'
+          && isValidPrivateAccount(incoming())
+          && existing().uid == request.auth.uid
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'location',
+            'defaultQuality',
+            'interfaceMode',
+            'membershipPlan',
+            'autoplay',
+            'subtitlesEnabled',
+            'stableVolume',
+            'volumeBoost',
+            'shortsMuted',
+            'playbackSpeed',
+            'restrictedMode',
+            'screenTimeLimitMins',
+            'pauseHistory',
+            'privateSubscriptions',
+            'notifyUploads',
+            'notifyLive',
+            'notifyComments',
+            'updatedAt'
+          ]);
+
+        allow delete: if false;
+      }
+
+      // Owner-Only Watch History
+      match /watchHistory/{historyId} {
+        allow get: if isOwner(userId)
+          && isValidId(historyId)
+          && existing().uid == request.auth.uid
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(historyId)
+          && isValidWatchHistoryEntry(incoming())
+          && incoming().id == historyId
+          && incoming().uid == userId
+          && incoming().watchedAt == request.time
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(historyId)
+          && isValidWatchHistoryEntry(incoming())
+          && existing().uid == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().videoId == existing().videoId
+          && incoming().watchedAt == request.time
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'isShort',
+            'watchedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(historyId)
+          && existing().uid == request.auth.uid
+          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+      }
+    }
+
+    // Video & Short Metadata
+    match /videos/{videoId} {
+      allow get: if isValidId(videoId)
+        && (existing().visibility == 'published' || (isSignedIn() && existing().ownerId == request.auth.uid));
+      allow list: if existing().visibility == 'published'
+        || (isSignedIn() && existing().ownerId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(videoId)
+        && isValidVideoMetadata(incoming())
+        && incoming().id == videoId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.uid == request.auth.uid;
+
+      allow update: if isVerifiedUser()
+        && isValidId(videoId)
+        && isValidVideoMetadata(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'description',
+          'category',
+          'tags',
+          'visibility',
+          'thumbnailUrl',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(videoId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

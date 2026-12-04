@@ -1,0 +1,271 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public ZetFlix creator channel profile without any PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the channel owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Public display name of the channel."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_]+$",
+          "description": "Unique @handle for the channel."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "URL of the channel avatar image."
+        },
+        "bannerUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "URL of the channel banner image."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Channel bio or description."
+        },
+        "subscriberCount": {
+          "type": "integer",
+          "description": "Cached public subscriber counter."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "handle",
+        "avatarUrl",
+        "bannerUrl",
+        "bio",
+        "subscriberCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PrivateAccount": {
+      "title": "PrivateAccount",
+      "description": "Owner-only PII and playback/app preferences for a ZetFlix user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "defaultQuality": {
+          "type": "string",
+          "enum": [
+            "Auto",
+            "144p",
+            "240p",
+            "360p",
+            "480p",
+            "720p 60",
+            "1080p 60 HD",
+            "1080p 60 Prime HD"
+          ]
+        },
+        "interfaceMode": {
+          "type": "string",
+          "enum": ["auto", "desktop", "android", "ios", "tablet"]
+        },
+        "membershipPlan": {
+          "type": "string",
+          "enum": ["none", "individual", "family", "student"]
+        },
+        "autoplay": { "type": "boolean" },
+        "subtitlesEnabled": { "type": "boolean" },
+        "stableVolume": { "type": "boolean" },
+        "volumeBoost": { "type": "boolean" },
+        "shortsMuted": { "type": "boolean" },
+        "playbackSpeed": { "type": "number" },
+        "restrictedMode": { "type": "boolean" },
+        "screenTimeLimitMins": { "type": "integer" },
+        "pauseHistory": { "type": "boolean" },
+        "privateSubscriptions": { "type": "boolean" },
+        "notifyUploads": { "type": "boolean" },
+        "notifyLive": { "type": "boolean" },
+        "notifyComments": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "location",
+        "defaultQuality",
+        "interfaceMode",
+        "membershipPlan",
+        "autoplay",
+        "subtitlesEnabled",
+        "stableVolume",
+        "volumeBoost",
+        "shortsMuted",
+        "playbackSpeed",
+        "restrictedMode",
+        "screenTimeLimitMins",
+        "pauseHistory",
+        "privateSubscriptions",
+        "notifyUploads",
+        "notifyLive",
+        "notifyComments",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VideoMetadata": {
+      "title": "VideoMetadata",
+      "description": "Metadata for uploaded ZetFlix videos and Shorts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "videoUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "duration": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 10 short topic tags."
+        },
+        "isShort": { "type": "boolean" },
+        "visibility": {
+          "type": "string",
+          "enum": ["published", "unlisted", "private"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "description",
+        "videoUrl",
+        "thumbnailUrl",
+        "duration",
+        "category",
+        "tags",
+        "isShort",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchHistoryEntry": {
+      "title": "WatchHistoryEntry",
+      "description": "Single watch history record owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "videoId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "isShort": { "type": "boolean" },
+        "watchedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "videoId", "title", "isShort", "watchedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public creator channel profile document keyed by Firebase UID."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateAccount" },
+      "description": "Owner-only PII (email) and ZetFlix settings stored under docId='account'."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoMetadata" },
+      "description": "Published, unlisted, or private ZetFlix videos and Shorts metadata."
+    },
+    "/users/{userId}/watchHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/WatchHistoryEntry" },
+      "description": "Owner-only watch history entries for videos and Shorts."
+    }
+  }
+}

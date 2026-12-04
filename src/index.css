@@ -1,0 +1,76 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --zflex-bg: #0f0f0f;
+    --zflex-surface: #181818;
+    --zflex-elevated: #272727;
+    --zflex-border: rgba(255, 255, 255, 0.1);
+    --zflex-text: #f1f1f1;
+    --zflex-muted: #aaaaaa;
+    --zflex-accent: #ff0000;
+    --zflex-card-radius: 12px;
+  }
+
+  body.os-ios {
+    --zflex-bg: #000000;
+    --zflex-surface: #1c1c1e;
+    --zflex-elevated: #2c2c2e;
+    --zflex-border: rgba(255, 255, 255, 0.14);
+    --zflex-card-radius: 14px;
+  }
+
+  body.os-ios header,
+  body.os-ios .z-bottom-nav,
+  body.os-ios .z-sticky-chips {
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    background-color: rgba(24, 24, 26, 0.82);
+  }
+
+  body.os-android {
+    --zflex-bg: #0f0f0f;
+    --zflex-surface: #1a1a1a;
+    --zflex-elevated: #282828;
+    --zflex-card-radius: 12px;
+  }
+
+  body.os-android .z-bottom-nav {
+    background-color: #161616;
+  }
+
+  body.os-android .z-bottom-item-active .z-bottom-icon-wrap {
+    background-color: rgba(255, 255, 255, 0.16);
+    padding: 4px 16px;
+    border-radius: 16px;
+  }
+
+  body {
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--zflex-bg);
+    color: var(--zflex-text);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

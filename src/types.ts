@@ -1,0 +1,197 @@
+export interface FamilyMember {
+  id: string;
+  name: string;
+  role: 'Teen' | 'Kid';
+}
+
+export type VideoQualityOption =
+  | 'Auto'
+  | '144p'
+  | '240p'
+  | '360p'
+  | '480p'
+  | '720p 60'
+  | '1080p 60 HD'
+  | '1080p 60 Prime HD';
+
+export interface UserSettings {
+  autoplay: boolean;
+  defaultQuality: VideoQualityOption;
+  shortsMuted: boolean;
+  interfaceMode: 'auto' | 'desktop' | 'android' | 'ios' | 'tablet';
+  privateSubscriptions: boolean;
+  pauseHistory: boolean;
+  notifyUploads: boolean;
+  notifyLive: boolean;
+  notifyComments: boolean;
+  location: string;
+  restrictedMode: boolean;
+  screenTimeLimitMins: number;
+  membershipPlan: 'none' | 'individual' | 'family' | 'student';
+  familyMembers: FamilyMember[];
+  subtitlesEnabled: boolean;
+  stableVolume: boolean;
+  volumeBoost: boolean;
+  playbackSpeed: number;
+  savedVideoIds: string[];
+}
+
+export interface ChannelProfile {
+  id: string;
+  name: string;
+  handle: string;
+  avatarUrl: string;
+  bannerUrl: string;
+  bio: string;
+  createdAt: string;
+  isDemo?: boolean;
+  subscriberCount: number;
+  isSubscribed: boolean;
+  videoCount: number;
+  totalViews: number;
+}
+
+export interface AuthUser extends ChannelProfile {
+  email: string;
+  settings: UserSettings;
+}
+
+export interface VideoItem {
+  id: string;
+  channelId: string;
+  title: string;
+  description: string;
+  videoUrl: string;
+  primeVideoUrl?: string;
+  qualityStatus?: string;
+  thumbnailUrl: string;
+  duration: string;
+  category: string;
+  tags: string[];
+  isShort: boolean;
+  visibility: 'published' | 'unlisted' | 'private';
+  views: number;
+  likesCount: number;
+  isLiked: boolean;
+  dislikesCount?: number;
+  isDisliked?: boolean;
+  isSaved?: boolean;
+  commentsCount: number;
+  createdAt: string;
+  channelName: string;
+  channelHandle: string;
+  channelAvatar: string;
+  channelSubscriberCount: number;
+  isSubscribed: boolean;
+}
+
+export interface CommentItem {
+  id: string;
+  targetType: 'video' | 'post';
+  targetId: string;
+  userId: string;
+  text: string;
+  createdAt: string;
+  userName: string;
+  userHandle: string;
+  userAvatar: string;
+}
+
+export interface PollOptionView {
+  id: string;
+  text: string;
+  votes: number;
+}
+
+export interface PostItem {
+  id: string;
+  channelId: string;
+  postType: 'text' | 'image' | 'poll' | 'quiz' | 'video';
+  content: string;
+  imageUrl?: string;
+  attachedVideo?: VideoItem;
+  pollOptions?: PollOptionView[];
+  totalVotes: number;
+  userVotedOptionId: string | null;
+  correctOptionId?: string;
+  quizExplanation?: string;
+  createdAt: string;
+  channelName: string;
+  channelHandle: string;
+  channelAvatar: string;
+  channelSubscriberCount: number;
+  isSubscribed: boolean;
+  likesCount: number;
+  isLiked: boolean;
+  commentsCount: number;
+}
+
+export interface LiveStreamItem {
+  id: string;
+  channelId: string;
+  title: string;
+  description: string;
+  category: string;
+  thumbnailUrl: string;
+  isLive: boolean;
+  startedAt: string;
+  endedAt?: string;
+  vodVideoId?: string;
+  channelName: string;
+  channelHandle: string;
+  channelAvatar: string;
+  channelSubscriberCount: number;
+  isSubscribed: boolean;
+  viewerCount: number;
+}
+
+export interface LiveChatMessage {
+  id: string;
+  streamId: string;
+  userId: string;
+  userName: string;
+  userHandle: string;
+  userAvatar: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface HistoryItem {
+  id: string;
+  watchedAt: string;
+  video: VideoItem;
+}
+
+export interface SearchResults {
+  query: string;
+  videos: VideoItem[];
+  shorts: VideoItem[];
+  streams: LiveStreamItem[];
+  posts: PostItem[];
+  channels: ChannelProfile[];
+}
+
+export interface NotificationItem {
+  id: string;
+  kind: 'video' | 'short' | 'live' | 'post' | 'system';
+  title: string;
+  subtitle: string;
+  thumbnailUrl?: string;
+  avatarUrl?: string;
+  createdAt: string;
+  read: boolean;
+  targetVideoId?: string;
+  targetStreamId?: string;
+  targetChannelId?: string;
+}
+
+export type ActiveView =
+  | 'home'
+  | 'shorts'
+  | 'live'
+  | 'subscriptions'
+  | 'posts'
+  | 'search'
+  | 'channel'
+  | 'account'
+  | 'settings';
