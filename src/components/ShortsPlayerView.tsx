@@ -21,6 +21,7 @@ import type { CommentItem, UserSettings, VideoItem, VideoQualityOption } from '.
 import { api } from '../lib/api';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 import { VideoPlaybackEngine } from './VideoPlaybackEngine';
 
 interface ShortsPlayerViewProps {
@@ -29,6 +30,7 @@ interface ShortsPlayerViewProps {
   initialMode?: 'player' | 'feed';
   defaultMuted: boolean;
   isMobileLayout?: boolean;
+  hideBackButton?: boolean;
   quality?: VideoQualityOption;
   hasSubscription?: boolean;
   currentUserId: string | null;
@@ -52,6 +54,7 @@ export function ShortsPlayerView({
   initialMode = 'player',
   defaultMuted,
   isMobileLayout = false,
+  hideBackButton = false,
   quality = 'Auto',
   hasSubscription = false,
   currentUserId,
@@ -187,18 +190,20 @@ export function ShortsPlayerView({
   // Shorts Feed Grid Mode (Browse without scrolling, tap any Short to play)
   if (viewMode === 'feed') {
     return (
-      <div className="fixed inset-0 md:left-[76px] top-14 bottom-[58px] md:bottom-0 z-30 bg-[#0f0f0f] overflow-y-auto p-4 sm:p-6">
+      <div className="fixed inset-0 md:left-[76px] top-14 bottom-[calc(58px+env(safe-area-inset-bottom))] md:bottom-0 z-30 bg-[#0f0f0f] overflow-y-auto p-4 sm:p-6">
         <div className="max-w-6xl mx-auto space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/10">
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-9 h-9 rounded-full bg-[#272727] hover:bg-[#383838] text-white flex items-center justify-center cursor-pointer"
-                aria-label="Back to Home"
-              >
-                <ArrowLeft className="w-4 h-4" />
-              </button>
+              {!hideBackButton && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="hidden md:flex w-9 h-9 rounded-full bg-[#272727] hover:bg-[#383838] text-white items-center justify-center cursor-pointer"
+                  aria-label="Back to Home"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              )}
               <div className="flex items-center gap-2">
                 <Zap className="w-5 h-5 text-red-500 fill-current" />
                 <div>
@@ -268,8 +273,10 @@ export function ShortsPlayerView({
                     <h3 className="text-xs sm:text-sm font-semibold text-white line-clamp-2 leading-snug">
                       {shortItem.title}
                     </h3>
-                    <p className="text-[11px] text-neutral-300 mt-1 truncate">
-                      @{shortItem.channelHandle} · {formatViews(shortItem.views)}
+                    <p className="text-[11px] text-neutral-300 mt-1 flex items-center gap-1 truncate">
+                      <span className="truncate">@{shortItem.channelHandle.replace(/@+/g, '')}</span>
+                      <VerifiedBadge verified={shortItem.channelVerified} size="xs" />
+                      <span>· {formatViews(shortItem.views)}</span>
                     </p>
                   </div>
                 </div>
@@ -307,7 +314,9 @@ export function ShortsPlayerView({
     <div
       onWheel={handleWheelScroll}
       className={`fixed inset-0 top-14 z-30 bg-black flex items-center justify-center ${
-        isMobileLayout ? 'bottom-[58px] p-0' : 'md:left-[76px] bottom-[58px] md:bottom-0 p-0 md:p-4'
+        isMobileLayout
+          ? 'bottom-[calc(58px+env(safe-area-inset-bottom))] p-0'
+          : 'md:left-[76px] bottom-[calc(58px+env(safe-area-inset-bottom))] md:bottom-0 p-0 md:p-4'
       }`}
     >
       <div
@@ -347,14 +356,16 @@ export function ShortsPlayerView({
         {/* Top Controls */}
         <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between gap-2 z-20 pointer-events-none">
           <div className="flex items-center gap-2 pointer-events-auto">
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
-              aria-label="Exit Shorts"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
+            {!hideBackButton && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="hidden md:flex w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-white items-center justify-center cursor-pointer"
+                aria-label="Exit Shorts"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2 pointer-events-auto">
@@ -390,7 +401,10 @@ export function ShortsPlayerView({
                 className="w-9 h-9 rounded-full object-cover border border-white/20"
               />
               <div className="text-left">
-                <div className="text-sm font-semibold text-white">@{activeShort.channelHandle}</div>
+                <div className="text-sm font-semibold text-white flex items-center gap-1">
+                  <span>@{activeShort.channelHandle.replace(/@+/g, '')}</span>
+                  <VerifiedBadge verified={activeShort.channelVerified} size="xs" />
+                </div>
                 <div className="text-[11px] text-neutral-300 tabular-nums">
                   {formatSubscribers(activeShort.channelSubscriberCount)}
                 </div>
@@ -530,8 +544,10 @@ export function ShortsPlayerView({
                       className="w-7 h-7 rounded-full object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-neutral-300">
-                        @{c.userHandle} · {formatRelativeTime(c.createdAt)}
+                      <div className="text-xs font-semibold text-neutral-300 flex items-center gap-1">
+                        <span>@{c.userHandle.replace(/@+/g, '')}</span>
+                        <VerifiedBadge verified={c.userVerified} size="xs" />
+                        <span>· {formatRelativeTime(c.createdAt)}</span>
                       </div>
                       <p className="text-xs text-white mt-0.5">{c.text}</p>
                     </div>
@@ -568,7 +584,7 @@ export function ShortsPlayerView({
                 <div>
                   <h3 className="text-sm font-bold text-white">Song template</h3>
                   <p className="text-xs text-neutral-400 truncate max-w-[210px]">
-                    Original Sound — @{activeShort.channelHandle}
+                    Original Sound — @{activeShort.channelHandle.replace(/@+/g, '')}
                   </p>
                 </div>
               </div>

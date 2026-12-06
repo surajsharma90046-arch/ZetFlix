@@ -32,6 +32,12 @@ export interface UserSettings {
   restrictedMode: boolean;
   screenTimeLimitMins: number;
   membershipPlan: 'none' | 'individual' | 'family' | 'student';
+  membershipBillingMode?: 'one_time' | 'autopay';
+  membershipStartedAt?: string;
+  membershipExpiresAt?: string;
+  membershipAutoPayPendingApproval?: boolean;
+  membershipLastPaymentRef?: string;
+  membershipLastAmountInr?: number;
   familyMembers: FamilyMember[];
   subtitlesEnabled: boolean;
   stableVolume: boolean;
@@ -50,14 +56,21 @@ export interface UserRecord {
   bannerUrl: string;
   bio: string;
   createdAt: string;
-  isDemo?: boolean;
+  isSystemChannel?: boolean;
+  firstLoginCompleted?: boolean;
+  authProvider?: 'password' | 'google';
+  firebaseUid?: string;
+  failedLoginAttempts?: number;
+  lockedUntil?: string;
+  lastUsedAt?: string;
   settings: UserSettings;
 }
 
 export interface SessionRecord {
-  token: string;
+  tokenHash: string;
   userId: string;
   createdAt: string;
+  expiresAt: string;
 }
 
 export interface SubscriptionRecord {
@@ -84,6 +97,18 @@ export interface VideoRecord {
   views: number;
   likedBy: string[];
   dislikedBy?: string[];
+  copyrightStatus?: 'checking' | 'passed' | 'copyrighted';
+  copyrightDetails?: {
+    visualMatchPercent: number;
+    audioMatchPercent: number;
+    overallMatchPercent: number;
+    matchedVideoId?: string;
+    matchedVideoTitle?: string;
+    matchedChannelName?: string;
+    songMatched?: boolean;
+    monetizationEnabled: boolean;
+    checkedAt: string;
+  };
   createdAt: string;
 }
 
@@ -136,6 +161,7 @@ export interface LiveChatMessage {
   userName: string;
   userHandle: string;
   userAvatar: string;
+  userVerified?: boolean;
   text: string;
   createdAt: string;
 }
@@ -145,6 +171,57 @@ export interface HistoryRecord {
   userId: string;
   videoId: string;
   watchedAt: string;
+}
+
+export interface MembershipPaymentRecord {
+  id: string;
+  userId: string;
+  userEmail: string;
+  plan: 'individual' | 'family' | 'student';
+  billingMode: 'one_time' | 'autopay';
+  amountInr: number;
+  payoutPhone: string;
+  upiRef: string;
+  kind: 'initial' | 'upgrade' | 'renewal_approved';
+  createdAt: string;
+}
+
+export interface PaymentConfig {
+  recipientName: string;
+  upiId: string;
+  phoneNumber: string;
+  qrCodeUrl: string;
+  updatedAt?: string;
+}
+
+export interface MembershipRequestRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userHandle: string;
+  userEmail: string;
+  userAvatar: string;
+  plan: 'individual' | 'family' | 'student';
+  billingMode: 'one_time' | 'autopay';
+  amountInr: number;
+  durationDays: number;
+  upiRef?: string;
+  screenshotUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNotes?: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export interface SystemNotificationRecord {
+  id: string;
+  userId: string;
+  kind: 'copyright_alert' | 'membership_approved' | 'membership_rejected' | 'system';
+  title: string;
+  message: string;
+  targetVideoId?: string;
+  createdAt: string;
+  read: boolean;
 }
 
 export interface DatabaseSchema {
@@ -157,6 +234,10 @@ export interface DatabaseSchema {
   streams: LiveStreamRecord[];
   liveChat: LiveChatMessage[];
   history: HistoryRecord[];
+  membershipPayments?: MembershipPaymentRecord[];
+  paymentConfig?: PaymentConfig;
+  membershipRequests?: MembershipRequestRecord[];
+  notifications?: SystemNotificationRecord[];
 }
 
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -170,13 +251,23 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
+  if (!storedHash || !password) return false;
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, keyHex] = parts;
-  const keyBuf = Buffer.from(keyHex, 'hex');
-  const derived = crypto.scryptSync(password, salt, 64);
-  if (keyBuf.length !== derived.length) return false;
-  return crypto.timingSafeEqual(keyBuf, derived);
+  if (!salt || !keyHex || !/^[0-9a-f]+$/i.test(keyHex)) return false;
+  try {
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    const derived = crypto.scryptSync(password, salt, 64);
+    if (keyBuf.length !== derived.length) return false;
+    return crypto.timingSafeEqual(keyBuf, derived);
+  } catch {
+    return false;
+  }
+}
+
+export function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 export function defaultSettings(): UserSettings {
@@ -213,12 +304,12 @@ function createInitialData(): DatabaseSchema {
       name: 'Hareram Studio',
       handle: 'Hareramsuperstar',
       email: 'hareram@zflex.app',
-      passwordHash: hashPassword('zflex123'),
+      passwordHash: '',
       avatarUrl: '/src/assets/images/avatar_creator_studio_1796359923594.jpg',
       bannerUrl: '/src/assets/images/thumb_music_studio_1796359921155.jpg',
       bio: 'Music producer, audio engineer, and full-stack creator sharing Phonk beats, mixing breakdowns, and studio sessions.',
       createdAt: iso(90 * 86400_000),
-      isDemo: true,
+      isSystemChannel: true,
       settings: defaultSettings(),
     },
     {
@@ -226,12 +317,12 @@ function createInitialData(): DatabaseSchema {
       name: 'OM Education',
       handle: 'omeducation',
       email: 'om@zflex.app',
-      passwordHash: hashPassword('zflex123'),
+      passwordHash: '',
       avatarUrl: '/api/artwork/avatar-om',
       bannerUrl: '/api/artwork/banner-code',
       bio: 'Practical software engineering, React, TypeScript, and system architecture tutorials built step by step.',
       createdAt: iso(120 * 86400_000),
-      isDemo: true,
+      isSystemChannel: true,
       settings: defaultSettings(),
     },
     {
@@ -239,12 +330,12 @@ function createInitialData(): DatabaseSchema {
       name: 'HK Arena',
       handle: 'hkgaming',
       email: 'hk@zflex.app',
-      passwordHash: hashPassword('zflex123'),
+      passwordHash: '',
       avatarUrl: '/api/artwork/avatar-hk',
       bannerUrl: '/src/assets/images/thumb_gaming_arena_1796359922040.jpg',
       bio: 'Competitive esports highlights, live tournament watchalongs, and high-FPS movement breakdowns.',
       createdAt: iso(60 * 86400_000),
-      isDemo: true,
+      isSystemChannel: true,
       settings: defaultSettings(),
     },
     {
@@ -252,12 +343,12 @@ function createInitialData(): DatabaseSchema {
       name: 'CineFlow Labs',
       handle: 'cineflowlabs',
       email: 'cineflow@zflex.app',
-      passwordHash: hashPassword('zflex123'),
+      passwordHash: '',
       avatarUrl: '/api/artwork/avatar-cine',
       bannerUrl: '/src/assets/images/thumb_filmmaking_rig_1796359922680.jpg',
       bio: 'Filmmaking rigs, color grading pipelines, and vertical Shorts storytelling guides.',
       createdAt: iso(45 * 86400_000),
-      isDemo: true,
+      isSystemChannel: true,
       settings: defaultSettings(),
     },
   ];
@@ -506,13 +597,23 @@ function createInitialData(): DatabaseSchema {
   return {
     users,
     sessions: [],
-    subscriptions,
-    videos,
-    comments,
-    posts,
+    subscriptions: [],
+    videos: [],
+    comments: [],
+    posts: [],
     streams: [],
     liveChat: [],
     history: [],
+    membershipPayments: [],
+    paymentConfig: {
+      recipientName: 'Suraj Sharma',
+      upiId: 'surajsharma90046-2@oksbi',
+      phoneNumber: '+91 8149294146',
+      qrCodeUrl: '/assets/aistudio/GooglePay_QR_50b843e7.png',
+      updatedAt: new Date().toISOString(),
+    },
+    membershipRequests: [],
+    notifications: [],
   };
 }
 
@@ -531,9 +632,65 @@ class Store {
         const raw = fs.readFileSync(STORE_FILE, 'utf8');
         const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
         const fallback = createInitialData();
-        return {
-          users: parsed.users ?? fallback.users,
-          sessions: parsed.sessions ?? [],
+        let needsSave = false;
+        const nowMs = Date.now();
+
+        const users = (parsed.users ?? fallback.users).map((u) => {
+          const legacy = u as UserRecord & { isDemo?: boolean };
+          let nextUser: UserRecord = legacy;
+          if (legacy.isDemo) {
+            needsSave = true;
+            const { isDemo: _removed, ...rest } = legacy;
+            nextUser = {
+              ...rest,
+              passwordHash: '',
+              isSystemChannel: true,
+            };
+          }
+          if (!nextUser.isSystemChannel) {
+            if (nextUser.bannerUrl === '/api/artwork/banner-code') {
+              nextUser = { ...nextUser, bannerUrl: '' };
+              needsSave = true;
+            }
+            if (nextUser.avatarUrl && nextUser.avatarUrl.startsWith('/api/artwork/avatar-')) {
+              nextUser = { ...nextUser, avatarUrl: '' };
+              needsSave = true;
+            }
+            const bioLower = (nextUser.bio || '').trim().toLowerCase();
+            if (
+              bioLower === 'creator on zetflix.' ||
+              bioLower.includes('dm to collaborate') ||
+              bioLower.includes('dm for collab')
+            ) {
+              nextUser = { ...nextUser, bio: '' };
+              needsSave = true;
+            }
+            if (nextUser.handle && /[^a-zA-Z0-9_]/.test(nextUser.handle)) {
+              const cleanedHandle = nextUser.handle.replace(/@+/g, '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 32) || 'creator';
+              nextUser = { ...nextUser, handle: cleanedHandle };
+              needsSave = true;
+            }
+          }
+          return nextUser;
+        });
+
+        const rawSessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+        const sessions = rawSessions.filter((s) => {
+          const rec = s as Partial<SessionRecord>;
+          if (!rec.tokenHash || !rec.userId || !rec.expiresAt) {
+            needsSave = true;
+            return false;
+          }
+          if (new Date(rec.expiresAt).getTime() <= nowMs) {
+            needsSave = true;
+            return false;
+          }
+          return true;
+        });
+
+        const loaded: DatabaseSchema = {
+          users,
+          sessions,
           subscriptions: parsed.subscriptions ?? fallback.subscriptions,
           videos: parsed.videos ?? fallback.videos,
           comments: parsed.comments ?? fallback.comments,
@@ -541,7 +698,15 @@ class Store {
           streams: parsed.streams ?? [],
           liveChat: parsed.liveChat ?? [],
           history: parsed.history ?? [],
+          membershipPayments: parsed.membershipPayments ?? [],
+          paymentConfig: parsed.paymentConfig ?? fallback.paymentConfig,
+          membershipRequests: parsed.membershipRequests ?? [],
+          notifications: parsed.notifications ?? [],
         };
+        if (!parsed.paymentConfig || !parsed.membershipRequests || needsSave) {
+          this.saveData(loaded);
+        }
+        return loaded;
       } catch {
         const initial = createInitialData();
         this.saveData(initial);
@@ -565,6 +730,136 @@ class Store {
     return this.data;
   }
 
+  private isUploadStillReferenced(filename: string): boolean {
+    const targetUrl = `/uploads/${filename}`;
+    for (const u of this.data.users) {
+      if (u.avatarUrl === targetUrl || u.bannerUrl === targetUrl) return true;
+    }
+    for (const v of this.data.videos) {
+      if (
+        v.videoUrl === targetUrl ||
+        v.primeVideoUrl === targetUrl ||
+        v.thumbnailUrl === targetUrl
+      ) {
+        return true;
+      }
+    }
+    for (const p of this.data.posts) {
+      if (p.imageUrl === targetUrl) return true;
+    }
+    for (const s of this.data.streams) {
+      if (s.thumbnailUrl === targetUrl) return true;
+    }
+    return false;
+  }
+
+  private deleteUnusedUploadUrls(urls: Array<string | undefined>): void {
+    for (const rawUrl of urls) {
+      if (!rawUrl || !rawUrl.startsWith('/uploads/')) continue;
+      const safeName = path.basename(rawUrl);
+      if (!safeName || safeName === '.' || safeName === '..') continue;
+      if (this.isUploadStillReferenced(safeName)) continue;
+      const resolvedPath = path.resolve(UPLOADS_DIR, safeName);
+      if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) continue;
+      try {
+        if (fs.existsSync(resolvedPath)) {
+          fs.unlinkSync(resolvedPath);
+        }
+      } catch {
+        // Ignore cleanup errors for locked/missing files
+      }
+    }
+  }
+
+  purgeUserChannelsAndContent(userId: string): {
+    deletedVideos: number;
+    deletedPosts: number;
+    deletedStreams: number;
+  } {
+    const userVideos = this.data.videos.filter((v) => v.channelId === userId);
+    const deletedVideoIds = new Set(userVideos.map((v) => v.id));
+
+    const userPosts = this.data.posts.filter((p) => p.channelId === userId);
+    const deletedPostIds = new Set(userPosts.map((p) => p.id));
+
+    const userStreams = this.data.streams.filter((s) => s.channelId === userId);
+    const deletedStreamIds = new Set(userStreams.map((s) => s.id));
+
+    const candidateUrls: Array<string | undefined> = [];
+    for (const v of userVideos) {
+      candidateUrls.push(v.videoUrl, v.primeVideoUrl, v.thumbnailUrl);
+    }
+    for (const p of userPosts) {
+      candidateUrls.push(p.imageUrl);
+    }
+    for (const s of userStreams) {
+      candidateUrls.push(s.thumbnailUrl);
+    }
+
+    this.data.videos = this.data.videos.filter((v) => v.channelId !== userId);
+    this.data.posts = this.data.posts.filter((p) => p.channelId !== userId);
+    this.data.streams = this.data.streams.filter((s) => s.channelId !== userId);
+    this.data.comments = this.data.comments.filter(
+      (c) =>
+        !(c.targetType === 'video' && deletedVideoIds.has(c.targetId)) &&
+        !(c.targetType === 'post' && deletedPostIds.has(c.targetId))
+    );
+    this.data.liveChat = this.data.liveChat.filter((m) => !deletedStreamIds.has(m.streamId));
+    this.data.history = this.data.history.filter((h) => !deletedVideoIds.has(h.videoId));
+    this.data.subscriptions = this.data.subscriptions.filter(
+      (sub) => sub.channelId !== userId && sub.subscriberId !== userId
+    );
+
+    const user = this.data.users.find((u) => u.id === userId);
+    if (user) {
+      user.settings.savedVideoIds = (user.settings.savedVideoIds ?? []).filter(
+        (id) => !deletedVideoIds.has(id)
+      );
+    }
+
+    this.deleteUnusedUploadUrls(candidateUrls);
+    this.save();
+
+    return {
+      deletedVideos: userVideos.length,
+      deletedPosts: userPosts.length,
+      deletedStreams: userStreams.length,
+    };
+  }
+
+  permanentlyDeleteUserAccount(userId: string): boolean {
+    const targetUser = this.data.users.find((u) => u.id === userId);
+    if (!targetUser || targetUser.isSystemChannel) return false;
+
+    const profileUrls = [targetUser.avatarUrl, targetUser.bannerUrl];
+    this.purgeUserChannelsAndContent(userId);
+
+    this.data.comments = this.data.comments.filter((c) => c.userId !== userId);
+    this.data.liveChat = this.data.liveChat.filter((m) => m.userId !== userId);
+    this.data.history = this.data.history.filter((h) => h.userId !== userId);
+    this.data.sessions = this.data.sessions.filter((s) => s.userId !== userId);
+
+    for (const v of this.data.videos) {
+      v.likedBy = v.likedBy.filter((id) => id !== userId);
+      if (v.dislikedBy) {
+        v.dislikedBy = v.dislikedBy.filter((id) => id !== userId);
+      }
+    }
+    for (const p of this.data.posts) {
+      p.likedBy = p.likedBy.filter((id) => id !== userId);
+      if (p.pollOptions) {
+        for (const opt of p.pollOptions) {
+          opt.voterIds = opt.voterIds.filter((id) => id !== userId);
+        }
+      }
+    }
+
+    this.data.users = this.data.users.filter((u) => u.id !== userId);
+    this.deleteUnusedUploadUrls(profileUrls);
+    this.save();
+    return true;
+  }
+
   getSubscriberCount(channelId: string): number {
     return this.data.subscriptions.filter((s) => s.channelId === channelId).length;
   }
@@ -576,35 +871,259 @@ class Store {
     );
   }
 
+  isUserVerified(user: UserRecord | undefined | null): boolean {
+    if (!user) return false;
+    const plan = user.settings?.membershipPlan ?? 'none';
+    if (plan === 'none') return false;
+    const expiresAt = user.settings?.membershipExpiresAt;
+    if (!expiresAt) return true;
+    const expiresMs = new Date(expiresAt).getTime();
+    return Number.isFinite(expiresMs) && expiresMs > Date.now();
+  }
+
+  normalizeUserMembership(user: UserRecord): void {
+    const plan = user.settings?.membershipPlan ?? 'none';
+    if (plan === 'none') {
+      if (
+        user.settings.membershipStartedAt ||
+        user.settings.membershipExpiresAt ||
+        user.settings.membershipAutoPayPendingApproval
+      ) {
+        delete user.settings.membershipStartedAt;
+        delete user.settings.membershipExpiresAt;
+        delete user.settings.membershipAutoPayPendingApproval;
+      }
+      return;
+    }
+    const expiresAt = user.settings?.membershipExpiresAt;
+    if (expiresAt) {
+      const expiresMs = new Date(expiresAt).getTime();
+      if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+        user.settings.membershipPlan = 'none';
+        delete user.settings.membershipStartedAt;
+        delete user.settings.membershipExpiresAt;
+        delete user.settings.membershipAutoPayPendingApproval;
+        if (user.settings.defaultQuality === '1080p 60 Prime HD') {
+          user.settings.defaultQuality = 'Auto';
+        }
+        this.save();
+      }
+    }
+  }
+
   sanitizePublicUser(user: UserRecord, currentUserId: string | null) {
+    this.normalizeUserMembership(user);
     const channelVideos = this.data.videos.filter(
       (v) => v.channelId === user.id && v.visibility === 'published'
     );
     return {
       id: user.id,
       name: user.name,
-      handle: user.handle,
+      handle: (user.handle || '').replace(/@+/g, ''),
       avatarUrl: user.avatarUrl,
       bannerUrl: user.bannerUrl,
       bio: user.bio,
       createdAt: user.createdAt,
-      isDemo: Boolean(user.isDemo),
       subscriberCount: this.getSubscriberCount(user.id),
       isSubscribed: this.isSubscribed(currentUserId, user.id),
+      isVerified: this.isUserVerified(user),
       videoCount: channelVideos.length,
       totalViews: channelVideos.reduce((sum, v) => sum + v.views, 0),
     };
   }
 
   sanitizeAuthUser(user: UserRecord) {
+    this.normalizeUserMembership(user);
     return {
       ...this.sanitizePublicUser(user, user.id),
       email: user.email,
+      isVerified: this.isUserVerified(user),
       settings: {
         ...defaultSettings(),
         ...user.settings,
       },
     };
+  }
+
+  getPaymentConfig(): PaymentConfig {
+    if (!this.data.paymentConfig) {
+      this.data.paymentConfig = {
+        recipientName: 'Suraj Sharma',
+        upiId: 'surajsharma90046-2@oksbi',
+        phoneNumber: '+91 8149294146',
+        qrCodeUrl: '/assets/aistudio/GooglePay_QR_50b843e7.png',
+        updatedAt: new Date().toISOString(),
+      };
+      this.save();
+    }
+    return this.data.paymentConfig;
+  }
+
+  setPaymentConfig(patch: Partial<PaymentConfig>): PaymentConfig {
+    const current = this.getPaymentConfig();
+    this.data.paymentConfig = {
+      ...current,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.save();
+    return this.data.paymentConfig;
+  }
+
+  isNameTaken(name: string, excludeUserId?: string): boolean {
+    const clean = name.trim();
+    if (!clean) return false;
+    return this.data.users.some(
+      (u) => u.id !== excludeUserId && u.name.trim() === clean
+    );
+  }
+
+  isHandleTaken(handle: string, excludeUserId?: string): boolean {
+    const clean = handle.trim().toLowerCase().replace(/@+/g, '');
+    if (!clean) return false;
+    return this.data.users.some(
+      (u) => u.id !== excludeUserId && u.handle.trim().toLowerCase().replace(/@+/g, '') === clean
+    );
+  }
+
+  generateHolderSuggestions(name: string): string[] {
+    const cleanWords = name
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    const primary = cleanWords[0] || 'creator';
+    const surname = cleanWords.length > 1 ? cleanWords[cleanWords.length - 1] : '';
+
+    const candidates: string[] = [
+      surname ? `${primary}_${surname}` : `${primary}_official`,
+      `${primary}123`,
+      `${primary}_24`,
+      `${primary}_222`,
+      surname ? `${primary}_${surname}_123` : `${primary}_888`,
+      `${primary}_studio`,
+      `${primary}_pro`,
+    ];
+
+    const unique = Array.from(new Set(candidates.map((c) => c.slice(0, 32))));
+    const available = unique.filter((c) => !this.isHandleTaken(c));
+    return available.length >= 3 ? available.slice(0, 5) : unique.slice(0, 5);
+  }
+
+  checkCopyrightSimilarity(targetVideo: VideoRecord): {
+    overallMatchPercent: number;
+    visualMatchPercent: number;
+    audioMatchPercent: number;
+    matchedVideo?: VideoRecord;
+    songMatched: boolean;
+    monetizationEnabled: boolean;
+  } {
+    const otherVideos = this.data.videos.filter(
+      (v) => v.id !== targetVideo.id && v.channelId !== targetVideo.channelId && v.visibility === 'published'
+    );
+    if (otherVideos.length === 0) {
+      return {
+        overallMatchPercent: 0,
+        visualMatchPercent: 0,
+        audioMatchPercent: 0,
+        songMatched: false,
+        monetizationEnabled: true,
+      };
+    }
+
+    let highestOverall = 0;
+    let highestVisual = 0;
+    let highestAudio = 0;
+    let matchedVid: VideoRecord | undefined;
+    let highestSongMatched = false;
+
+    const targetDesc = (targetVideo.description || '').toLowerCase();
+    const targetSound = targetDesc.match(/sound:\s*([^\n\r]+)/i)?.[1]?.trim().toLowerCase() || '';
+
+    for (const other of otherVideos) {
+      const otherDesc = (other.description || '').toLowerCase();
+      const otherSound = otherDesc.match(/sound:\s*([^\n\r]+)/i)?.[1]?.trim().toLowerCase() || '';
+
+      let visualScore = 0;
+      if (targetVideo.videoUrl && other.videoUrl && targetVideo.videoUrl === other.videoUrl) {
+        visualScore = 95;
+      } else if (targetVideo.videoUrl.startsWith('/uploads/') && other.videoUrl.startsWith('/uploads/')) {
+        visualScore = 15;
+      } else {
+        const tagOverlap = targetVideo.tags.filter((t) => other.tags.includes(t)).length;
+        const catMatch = targetVideo.category.toLowerCase() === other.category.toLowerCase() ? 15 : 0;
+        visualScore = Math.min(85, tagOverlap * 15 + catMatch);
+      }
+
+      let audioScore = 0;
+      let songMatched = false;
+
+      if (targetSound && otherSound) {
+        if (targetSound === otherSound) {
+          audioScore = 90;
+          songMatched = true;
+        } else {
+          audioScore = 10;
+          songMatched = false;
+        }
+      } else if (
+        targetVideo.tags.some((t) => t.includes('phonk') || t.includes('beat')) &&
+        other.tags.some((t) => t.includes('phonk') || t.includes('beat'))
+      ) {
+        audioScore = visualScore > 50 ? 60 : 25;
+        songMatched = audioScore > 50;
+      } else {
+        audioScore = visualScore > 80 ? 70 : 15;
+      }
+
+      if (
+        targetDesc.includes('different song') ||
+        targetDesc.includes('new audio') ||
+        (targetSound && targetSound !== otherSound)
+      ) {
+        audioScore = 10;
+        songMatched = false;
+      }
+
+      const overall = Math.round(visualScore * 0.5 + audioScore * 0.5);
+      if (overall > highestOverall) {
+        highestOverall = overall;
+        highestVisual = visualScore;
+        highestAudio = audioScore;
+        matchedVid = other;
+        highestSongMatched = songMatched;
+      }
+    }
+
+    const monetizationEnabled = highestOverall <= 50;
+    return {
+      overallMatchPercent: highestOverall,
+      visualMatchPercent: highestVisual,
+      audioMatchPercent: highestAudio,
+      matchedVideo: matchedVid,
+      songMatched: highestSongMatched,
+      monetizationEnabled,
+    };
+  }
+
+  addNotification(notification: Omit<SystemNotificationRecord, 'id' | 'createdAt' | 'read'>): SystemNotificationRecord {
+    if (!Array.isArray(this.data.notifications)) {
+      this.data.notifications = [];
+    }
+    const record: SystemNotificationRecord = {
+      ...notification,
+      id: `notif_${crypto.randomBytes(6).toString('hex')}`,
+      createdAt: new Date().toISOString(),
+      read: false,
+    };
+    this.data.notifications.unshift(record);
+    if (this.data.notifications.length > 200) {
+      this.data.notifications = this.data.notifications.slice(0, 200);
+    }
+    this.save();
+    return record;
   }
 }
 

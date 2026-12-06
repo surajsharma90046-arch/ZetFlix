@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Radio, Zap } from 'lucide-react';
+import { BadgeCheck, Radio, Sparkles, Zap } from 'lucide-react';
 import type { LiveStreamItem, PostItem, UserSettings, VideoItem } from '../types';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface HomeFeedViewProps {
   videos: VideoItem[];
@@ -11,12 +12,14 @@ interface HomeFeedViewProps {
   posts: PostItem[];
   activeCategory: string;
   deviceMode: UserSettings['interfaceMode'];
+  hasSubscription?: boolean;
   onSelectCategory: (cat: string) => void;
   onWatchVideo: (video: VideoItem) => void;
   onWatchShort: (index: number, mode?: 'player' | 'feed') => void;
   onWatchStream: (stream: LiveStreamItem) => void;
   onOpenChannel: (channelId: string) => void;
   onOpenPosts: () => void;
+  onOpenMemberships?: () => void;
 }
 
 const CATEGORIES = [
@@ -38,12 +41,14 @@ export function HomeFeedView({
   posts,
   activeCategory,
   deviceMode,
+  hasSubscription = false,
   onSelectCategory,
   onWatchVideo,
   onWatchShort,
   onWatchStream,
   onOpenChannel,
   onOpenPosts,
+  onOpenMemberships,
 }: HomeFeedViewProps) {
   const [visibleBlocks, setVisibleBlocks] = useState(2);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -182,9 +187,10 @@ export function HomeFeedView({
                         e.stopPropagation();
                         onOpenChannel(stream.channelId);
                       }}
-                      className="text-xs text-neutral-400 hover:text-white mt-0.5 cursor-pointer"
+                      className="text-xs text-neutral-400 hover:text-white mt-0.5 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      {stream.channelName}
+                      <span>{stream.channelName}</span>
+                      <VerifiedBadge verified={stream.channelVerified} size="xs" />
                     </button>
                     <p className="text-xs text-neutral-400">
                       {stream.category} · Started {formatRelativeTime(stream.startedAt)}
@@ -294,6 +300,35 @@ export function HomeFeedView({
                 </div>
               )}
 
+              {!hasSubscription && blockIdx === 0 && (
+                <div className="p-4 rounded-xl bg-gradient-to-r from-[#1a1f2c] via-[#181818] to-[#23171b] border border-sky-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="px-2 py-0.5 rounded bg-amber-400 text-black text-[10px] font-extrabold uppercase tracking-wider shrink-0 mt-0.5">
+                      Ad
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-white flex items-center gap-1.5 flex-wrap">
+                        <span>Go Ad-Free on ZetFlix & Unlock Your Blue Tick</span>
+                        <BadgeCheck className="w-4 h-4 text-sky-400 shrink-0" />
+                      </div>
+                      <p className="text-xs text-neutral-300 mt-0.5">
+                        Zero pre-roll & feed ads, ZetFlix Blue Tick verification, and 1080p 60 Prime HD while your plan stays active.
+                      </p>
+                    </div>
+                  </div>
+                  {onOpenMemberships && (
+                    <button
+                      type="button"
+                      onClick={onOpenMemberships}
+                      className="px-4 py-2 rounded-full bg-sky-500 hover:bg-sky-400 text-black text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer self-start sm:self-center"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Remove Ads · Plans from ₹79</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               {shelfShorts.length > 0 && (
                 <section className="py-5 border-y border-white/10 space-y-4">
                   <div className="flex items-center justify-between gap-2">
@@ -378,9 +413,10 @@ export function HomeFeedView({
                       className="w-9 h-9 rounded-full object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <div className="text-xs text-neutral-400">
-                        <span className="font-semibold text-white">{blockPost.channelName}</span> ·{' '}
-                        {blockPost.postType.toUpperCase()} · {formatRelativeTime(blockPost.createdAt)}
+                      <div className="text-xs text-neutral-400 flex items-center gap-1 flex-wrap">
+                        <span className="font-semibold text-white">{blockPost.channelName}</span>
+                        <VerifiedBadge verified={blockPost.channelVerified} size="xs" />
+                        <span>· {blockPost.postType.toUpperCase()} · {formatRelativeTime(blockPost.createdAt)}</span>
                       </div>
                       <p className="text-sm text-neutral-200 mt-1 line-clamp-2">
                         {blockPost.content}
@@ -466,9 +502,11 @@ export function VideoCard({
               e.stopPropagation();
               onOpenChannel();
             }}
-            className="text-xs text-neutral-400 hover:text-white mt-1 block truncate cursor-pointer"
+            className="text-xs text-neutral-400 hover:text-white mt-1 flex items-center gap-1 truncate cursor-pointer"
           >
-            {video.channelName} · {formatSubscribers(video.channelSubscriberCount)}
+            <span className="truncate">{video.channelName}</span>
+            <VerifiedBadge verified={video.channelVerified} size="xs" />
+            <span className="shrink-0">· {formatSubscribers(video.channelSubscriberCount)}</span>
           </button>
           <p className="text-xs text-neutral-400 tabular-nums">
             {formatViews(video.views)} · {formatRelativeTime(video.createdAt)}

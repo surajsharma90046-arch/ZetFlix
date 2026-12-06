@@ -5,12 +5,11 @@
       "name": "Hareram Studio",
       "handle": "Hareramsuperstar",
       "email": "hareram@zflex.app",
-      "passwordHash": "310d081927a62ee8ff9742d28e30992e:6d81ae8d7a20e7df9deb742411c5aa287bbbc7ae6b7aa9c32fd530ec28c0ab64e0b3c5074ca35503a113327c9fa433148b4456651072e606b8043552477d1cca",
+      "passwordHash": "",
       "avatarUrl": "/src/assets/images/avatar_creator_studio_1796359923594.jpg",
       "bannerUrl": "/src/assets/images/thumb_music_studio_1796359921155.jpg",
       "bio": "Music producer, audio engineer, and full-stack creator sharing Phonk beats, mixing breakdowns, and studio sessions.",
       "createdAt": "2026-09-05T10:13:09.025Z",
-      "isDemo": true,
       "settings": {
         "autoplay": true,
         "defaultQuality": "Auto",
@@ -31,19 +30,19 @@
         "volumeBoost": false,
         "playbackSpeed": 1,
         "savedVideoIds": []
-      }
+      },
+      "isSystemChannel": true
     },
     {
       "id": "user_omedu",
       "name": "OM Education",
       "handle": "omeducation",
       "email": "om@zflex.app",
-      "passwordHash": "eb84b261a3ac4654fce61a6b0cd83ad7:4fec6ba6e66a9517cfcb7cf1ebaa0cb26889022f0e53dbd631dea3f6b94c05e43e81b41a9c5eceaa38587bb8d3393783cbd94539e0efcb8ea6645bddf68eec02",
+      "passwordHash": "",
       "avatarUrl": "/api/artwork/avatar-om",
       "bannerUrl": "/api/artwork/banner-code",
       "bio": "Practical software engineering, React, TypeScript, and system architecture tutorials built step by step.",
       "createdAt": "2026-08-06T10:13:09.025Z",
-      "isDemo": true,
       "settings": {
         "autoplay": true,
         "defaultQuality": "Auto",
@@ -64,19 +63,19 @@
         "volumeBoost": false,
         "playbackSpeed": 1,
         "savedVideoIds": []
-      }
+      },
+      "isSystemChannel": true
     },
     {
       "id": "user_hkgaming",
       "name": "HK Arena",
       "handle": "hkgaming",
       "email": "hk@zflex.app",
-      "passwordHash": "ceef9646944a4bb9f7f9c063d96da2ff:cc07cf1a7004f2d285018769da51de8c525d9a8c49a7f829b9b5a858f0312900738f37862d6951686dd9f7e5e2efe530c892fc109097825d6485713109d76b11",
+      "passwordHash": "",
       "avatarUrl": "/api/artwork/avatar-hk",
       "bannerUrl": "/src/assets/images/thumb_gaming_arena_1796359922040.jpg",
       "bio": "Competitive esports highlights, live tournament watchalongs, and high-FPS movement breakdowns.",
       "createdAt": "2026-10-05T10:13:09.025Z",
-      "isDemo": true,
       "settings": {
         "autoplay": true,
         "defaultQuality": "Auto",
@@ -97,19 +96,19 @@
         "volumeBoost": false,
         "playbackSpeed": 1,
         "savedVideoIds": []
-      }
+      },
+      "isSystemChannel": true
     },
     {
       "id": "user_cineflow",
       "name": "CineFlow Labs",
       "handle": "cineflowlabs",
       "email": "cineflow@zflex.app",
-      "passwordHash": "bec38694c2d1f0f3a731086d65d4564a:f082909fe9123a7558dc92d2587034849f32082aeb190045b6da6795fee07e07c67972d18b94e4c52080181ae38a9c06c8a28fb43fb7e33d26e9b6a8d1d5b7a7",
+      "passwordHash": "",
       "avatarUrl": "/api/artwork/avatar-cine",
       "bannerUrl": "/src/assets/images/thumb_filmmaking_rig_1796359922680.jpg",
       "bio": "Filmmaking rigs, color grading pipelines, and vertical Shorts storytelling guides.",
       "createdAt": "2026-10-20T10:13:09.025Z",
-      "isDemo": true,
       "settings": {
         "autoplay": true,
         "defaultQuality": "Auto",
@@ -130,16 +129,11 @@
         "volumeBoost": false,
         "playbackSpeed": 1,
         "savedVideoIds": []
-      }
+      },
+      "isSystemChannel": true
     }
   ],
-  "sessions": [
-    {
-      "token": "2631c47bb384d2ea54ecccd38dc0aef0ca863c43a1e02133",
-      "userId": "user_hareram",
-      "createdAt": "2026-12-04T11:02:39.157Z"
-    }
-  ],
+  "sessions": [],
   "subscriptions": [
     {
       "id": "sub_1",
@@ -219,7 +213,7 @@
       ],
       "isShort": false,
       "visibility": "published",
-      "views": 8510,
+      "views": 8511,
       "likedBy": [
         "user_hareram",
         "user_hkgaming"
@@ -295,7 +289,7 @@
       ],
       "isShort": false,
       "visibility": "published",
-      "views": 3190,
+      "views": 3191,
       "likedBy": [],
       "createdAt": "2026-11-26T10:13:09.025Z"
     },
@@ -529,5 +523,15 @@
   ],
   "streams": [],
   "liveChat": [],
-  "history": []
+  "history": [],
+  "membershipPayments": [],
+  "paymentConfig": {
+    "recipientName": "Suraj Sharma",
+    "upiId": "surajsharma90046-2@oksbi",
+    "phoneNumber": "+91 8149294146",
+    "qrCodeUrl": "/assets/aistudio/GooglePay_QR_50b843e7.png",
+    "updatedAt": "2026-12-05T15:27:04.402Z"
+  },
+  "membershipRequests": [],
+  "notifications": []
 }

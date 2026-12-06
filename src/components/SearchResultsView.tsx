@@ -2,6 +2,7 @@ import { Radio, SearchX, Zap } from 'lucide-react';
 import type { LiveStreamItem, SearchResults, VideoItem } from '../types';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface SearchResultsViewProps {
   results: SearchResults | null;
@@ -85,9 +86,12 @@ export function SearchResultsView({
                     className="w-14 h-14 rounded-full object-cover shrink-0"
                   />
                   <div className="min-w-0">
-                    <h3 className="text-base font-bold text-white truncate">{ch.name}</h3>
+                    <h3 className="text-base font-bold text-white flex items-center gap-1.5 truncate">
+                      <span className="truncate">{ch.name}</span>
+                      <VerifiedBadge verified={ch.isVerified} size="sm" />
+                    </h3>
                     <p className="text-xs text-neutral-400 tabular-nums">
-                      @{ch.handle} · {formatSubscribers(ch.subscriberCount)} · {ch.videoCount} videos
+                      @{ch.handle.replace(/@+/g, '')} · {formatSubscribers(ch.subscriberCount)} · {ch.videoCount} videos
                     </p>
                     {ch.bio && (
                       <p className="text-xs text-neutral-400 mt-1 line-clamp-1">{ch.bio}</p>
@@ -142,8 +146,10 @@ export function SearchResultsView({
                 </div>
                 <div className="min-w-0 flex-1">
                   <h3 className="text-base font-semibold text-white line-clamp-2">{st.title}</h3>
-                  <p className="text-xs text-neutral-400 mt-1">
-                    {st.channelName} · {st.viewerCount} watching · {st.category}
+                  <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1 flex-wrap">
+                    <span>{st.channelName}</span>
+                    <VerifiedBadge verified={st.channelVerified} size="xs" />
+                    <span>· {st.viewerCount} watching · {st.category}</span>
                   </p>
                   {st.description && (
                     <p className="text-xs text-neutral-400 mt-2 line-clamp-2">{st.description}</p>
@@ -205,8 +211,9 @@ export function SearchResultsView({
                       fallbackType="avatar"
                       className="w-6 h-6 rounded-full object-cover"
                     />
-                    <span className="text-xs text-neutral-300 hover:text-white">
-                      {v.channelName}
+                    <span className="text-xs text-neutral-300 hover:text-white inline-flex items-center gap-1">
+                      <span>{v.channelName}</span>
+                      <VerifiedBadge verified={v.channelVerified} size="xs" />
                     </span>
                   </button>
                   {v.description && (
@@ -273,8 +280,10 @@ export function SearchResultsView({
                 onClick={onOpenPosts}
                 className="p-4 rounded-xl bg-[#181818] hover:bg-[#222222] border border-white/10 cursor-pointer"
               >
-                <div className="text-xs text-neutral-400 mb-1">
-                  {p.channelName} · {p.postType.toUpperCase()} · {formatRelativeTime(p.createdAt)}
+                <div className="text-xs text-neutral-400 mb-1 flex items-center gap-1 flex-wrap">
+                  <span>{p.channelName}</span>
+                  <VerifiedBadge verified={p.channelVerified} size="xs" />
+                  <span>· {p.postType.toUpperCase()} · {formatRelativeTime(p.createdAt)}</span>
                 </div>
                 <p className="text-sm text-white line-clamp-3">{p.content}</p>
               </div>

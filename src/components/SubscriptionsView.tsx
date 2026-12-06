@@ -3,6 +3,7 @@ import { Clapperboard, Users } from 'lucide-react';
 import type { ChannelProfile, VideoItem } from '../types';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface SubscriptionsViewProps {
   channels: ChannelProfile[];
@@ -76,9 +77,12 @@ export function SubscriptionsView({
                       className="w-11 h-11 rounded-full object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <div className="text-sm font-semibold text-white truncate">{ch.name}</div>
+                      <div className="text-sm font-semibold text-white flex items-center gap-1 truncate">
+                        <span className="truncate">{ch.name}</span>
+                        <VerifiedBadge verified={ch.isVerified} size="xs" />
+                      </div>
                       <div className="text-xs text-neutral-400 tabular-nums">
-                        @{ch.handle} · {formatSubscribers(ch.subscriberCount)}
+                        @{ch.handle.replace(/@+/g, '')} · {formatSubscribers(ch.subscriberCount)}
                       </div>
                     </div>
                   </div>
@@ -207,8 +211,10 @@ export function SubscriptionsView({
                       <h3 className="text-sm font-semibold text-white line-clamp-2 leading-snug">
                         {item.title}
                       </h3>
-                      <p className="text-xs text-neutral-400 mt-0.5">
-                        {item.channelName} · {formatSubscribers(item.channelSubscriberCount)}
+                      <p className="text-xs text-neutral-400 mt-0.5 flex items-center gap-1 truncate">
+                        <span className="truncate">{item.channelName}</span>
+                        <VerifiedBadge verified={item.channelVerified} size="xs" />
+                        <span>· {formatSubscribers(item.channelSubscriberCount)}</span>
                       </p>
                       <p className="text-xs text-neutral-400 tabular-nums">
                         {formatViews(item.views)} · {formatRelativeTime(item.createdAt)}
@@ -244,9 +250,12 @@ export function SubscriptionsView({
                     className="w-11 h-11 rounded-full object-cover shrink-0"
                   />
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-white truncate">{ch.name}</div>
+                    <div className="text-sm font-semibold text-white flex items-center gap-1 truncate">
+                      <span className="truncate">{ch.name}</span>
+                      <VerifiedBadge verified={ch.isVerified} size="xs" />
+                    </div>
                     <div className="text-xs text-neutral-400 tabular-nums">
-                      @{ch.handle} · {formatSubscribers(ch.subscriberCount)}
+                      @{ch.handle.replace(/@+/g, '')} · {formatSubscribers(ch.subscriberCount)}
                     </div>
                   </div>
                 </div>

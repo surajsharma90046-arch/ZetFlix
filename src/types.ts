@@ -28,6 +28,13 @@ export interface UserSettings {
   restrictedMode: boolean;
   screenTimeLimitMins: number;
   membershipPlan: 'none' | 'individual' | 'family' | 'student';
+  membershipBillingMode?: 'one_time' | 'autopay';
+  membershipStartedAt?: string;
+  membershipExpiresAt?: string;
+  membershipDurationDays?: number;
+  membershipAutoPayPendingApproval?: boolean;
+  membershipLastPaymentRef?: string;
+  membershipLastAmountInr?: number;
   familyMembers: FamilyMember[];
   subtitlesEnabled: boolean;
   stableVolume: boolean;
@@ -44,15 +51,16 @@ export interface ChannelProfile {
   bannerUrl: string;
   bio: string;
   createdAt: string;
-  isDemo?: boolean;
   subscriberCount: number;
   isSubscribed: boolean;
+  isVerified?: boolean;
   videoCount: number;
   totalViews: number;
 }
 
 export interface AuthUser extends ChannelProfile {
   email: string;
+  isVerified?: boolean;
   settings: UserSettings;
 }
 
@@ -82,7 +90,47 @@ export interface VideoItem {
   channelHandle: string;
   channelAvatar: string;
   channelSubscriberCount: number;
+  channelVerified?: boolean;
   isSubscribed: boolean;
+  copyrightStatus?: 'checking' | 'passed' | 'copyrighted';
+  copyrightDetails?: {
+    visualMatchPercent: number;
+    audioMatchPercent: number;
+    overallMatchPercent: number;
+    matchedVideoId?: string;
+    matchedVideoTitle?: string;
+    matchedChannelName?: string;
+    songMatched?: boolean;
+    monetizationEnabled: boolean;
+    checkedAt: string;
+  };
+}
+
+export interface PaymentConfig {
+  recipientName: string;
+  upiId: string;
+  phoneNumber: string;
+  qrCodeUrl: string;
+  updatedAt?: string;
+}
+
+export interface MembershipRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  userHandle: string;
+  userEmail: string;
+  userAvatar: string;
+  plan: 'individual' | 'family' | 'student';
+  billingMode: 'one_time' | 'autopay';
+  amountInr: number;
+  durationDays: number;
+  upiRef?: string;
+  screenshotUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNotes?: string;
+  createdAt: string;
+  reviewedAt?: string;
 }
 
 export interface CommentItem {
@@ -95,6 +143,7 @@ export interface CommentItem {
   userName: string;
   userHandle: string;
   userAvatar: string;
+  userVerified?: boolean;
 }
 
 export interface PollOptionView {
@@ -120,6 +169,7 @@ export interface PostItem {
   channelHandle: string;
   channelAvatar: string;
   channelSubscriberCount: number;
+  channelVerified?: boolean;
   isSubscribed: boolean;
   likesCount: number;
   isLiked: boolean;
@@ -141,6 +191,7 @@ export interface LiveStreamItem {
   channelHandle: string;
   channelAvatar: string;
   channelSubscriberCount: number;
+  channelVerified?: boolean;
   isSubscribed: boolean;
   viewerCount: number;
 }
@@ -152,6 +203,7 @@ export interface LiveChatMessage {
   userName: string;
   userHandle: string;
   userAvatar: string;
+  userVerified?: boolean;
   text: string;
   createdAt: string;
 }
@@ -183,6 +235,7 @@ export interface NotificationItem {
   targetVideoId?: string;
   targetStreamId?: string;
   targetChannelId?: string;
+  targetPanel?: 'memberships';
 }
 
 export type ActiveView =

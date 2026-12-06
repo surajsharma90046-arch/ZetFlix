@@ -79,11 +79,11 @@ export function SidebarAndNav({
         </aside>
       )}
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (sits directly above the device's own system bar) */}
       <nav
         className={`z-bottom-nav ${
           isForcedMobile ? 'grid' : 'md:hidden grid'
-        } fixed bottom-0 left-0 right-0 z-40 h-[58px] bg-[#0f0f0f]/95 backdrop-blur-md border-t border-white/10 grid-cols-5 items-center`}
+        } fixed bottom-0 left-0 right-0 z-40 h-[calc(58px+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] bg-[#0f0f0f]/95 backdrop-blur-md border-t border-white/10 grid-cols-5 items-center`}
       >
         <button
           type="button"

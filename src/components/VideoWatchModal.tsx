@@ -18,7 +18,9 @@ import {
 import type { AuthUser, CommentItem, UserSettings, VideoItem } from '../types';
 import { api } from '../lib/api';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
+import { hasActiveSubscription } from '../lib/subscription';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 import { VideoPlaybackEngine } from './VideoPlaybackEngine';
 
 interface VideoWatchModalProps {
@@ -26,6 +28,7 @@ interface VideoWatchModalProps {
   upNext: VideoItem[];
   currentUser: AuthUser | null;
   activeSettings: UserSettings;
+  hideBackButton?: boolean;
   onUpdateSettings: (patch: Partial<UserSettings>) => Promise<void>;
   onRequireSubscription: () => void;
   onClose: () => void;
@@ -44,6 +47,7 @@ export function VideoWatchModal({
   upNext,
   currentUser,
   activeSettings,
+  hideBackButton = false,
   onUpdateSettings,
   onRequireSubscription,
   onClose,
@@ -93,7 +97,7 @@ export function VideoWatchModal({
   if (!video) return null;
 
   const isOwnChannel = currentUser?.id === video.channelId;
-  const hasSubscription = activeSettings.membershipPlan !== 'none';
+  const hasSubscription = hasActiveSubscription(activeSettings);
 
   const handleComment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,9 +123,15 @@ export function VideoWatchModal({
   };
 
   const handleDownload = () => {
+    const safeTitle = video.title.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 48) || 'zetflix_video';
+    const isLocalFile =
+      video.videoUrl.startsWith('/uploads/') || video.videoUrl.startsWith('/assets/');
+    const downloadHref = isLocalFile
+      ? `/api/download?path=${encodeURIComponent(video.videoUrl)}&name=${encodeURIComponent(safeTitle)}`
+      : video.videoUrl;
     const a = document.createElement('a');
-    a.href = video.videoUrl;
-    a.download = `${video.title.replace(/[^a-z0-9_-]+/gi, '_').slice(0, 48)}.mp4`;
+    a.href = downloadHref;
+    a.download = `${safeTitle}.mp4`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -129,16 +139,18 @@ export function VideoWatchModal({
   };
 
   return (
-    <div className="fixed inset-0 md:top-14 md:left-[76px] z-40 bg-[#0f0f0f] overflow-y-auto">
+    <div className="fixed inset-x-0 top-0 bottom-0 pb-[env(safe-area-inset-bottom)] md:top-14 md:left-[76px] z-40 bg-[#0f0f0f] overflow-y-auto">
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4">
-        <button
-          type="button"
-          onClick={onClose}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#272727] hover:bg-[#383838] text-sm font-medium text-white mb-4 cursor-pointer"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Back</span>
-        </button>
+        {!hideBackButton && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="hidden md:inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#272727] hover:bg-[#383838] text-sm font-medium text-white mb-4 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
+          </button>
+        )}
 
         <div className="flex flex-col lg:flex-row gap-6">
           {/* Primary Video Column */}
@@ -189,9 +201,10 @@ export function VideoWatchModal({
                   <button
                     type="button"
                     onClick={() => onOpenChannel(video.channelId)}
-                    className="text-sm font-bold text-white hover:underline cursor-pointer block text-left"
+                    className="inline-flex items-center gap-1.5 text-sm font-bold text-white hover:underline cursor-pointer text-left"
                   >
-                    {video.channelName}
+                    <span>{video.channelName}</span>
+                    <VerifiedBadge verified={video.channelVerified} size="sm" />
                   </button>
                   <p className="text-xs text-neutral-400 tabular-nums">
                     {formatSubscribers(video.channelSubscriberCount)}
@@ -478,15 +491,13 @@ export function VideoWatchModal({
                 {comments.length} {comments.length === 1 ? 'Comment' : 'Comments'}
               </h2>
               <form onSubmit={handleComment} className="flex items-center gap-3 mb-6">
-                {currentUser ? (
+                {currentUser && (
                   <MediaImage
                     src={currentUser.avatarUrl}
                     alt={currentUser.name}
                     fallbackType="avatar"
                     className="w-9 h-9 rounded-full object-cover shrink-0"
                   />
-                ) : (
-                  <div className="w-9 h-9 rounded-full bg-[#272727] shrink-0" />
                 )}
                 <input
                   type="text"
@@ -514,9 +525,10 @@ export function VideoWatchModal({
                       className="w-9 h-9 rounded-full object-cover shrink-0"
                     />
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold text-white">
-                        @{c.userHandle}{' '}
-                        <span className="text-neutral-400 font-normal ml-1">
+                      <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                        <span>@{c.userHandle.replace(/@+/g, '')}</span>
+                        <VerifiedBadge verified={c.userVerified} size="xs" />
+                        <span className="text-neutral-400 font-normal">
                           {formatRelativeTime(c.createdAt)}
                         </span>
                       </div>
@@ -553,7 +565,10 @@ export function VideoWatchModal({
                   <h3 className="text-xs sm:text-sm font-semibold text-white line-clamp-2 leading-snug">
                     {item.title}
                   </h3>
-                  <p className="text-xs text-neutral-400 mt-1 truncate">{item.channelName}</p>
+                  <p className="text-xs text-neutral-400 mt-1 flex items-center gap-1 truncate">
+                    <span className="truncate">{item.channelName}</span>
+                    <VerifiedBadge verified={item.channelVerified} size="xs" />
+                  </p>
                   <p className="text-xs text-neutral-400 tabular-nums">
                     {formatViews(item.views)} · {formatRelativeTime(item.createdAt)}
                   </p>

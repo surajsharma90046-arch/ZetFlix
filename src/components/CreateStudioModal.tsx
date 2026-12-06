@@ -44,6 +44,10 @@ import {
 import type { AuthUser, LiveStreamItem, PostItem, UserSettings, VideoItem } from '../types';
 import { api } from '../lib/api';
 import { formatDurationSeconds } from '../lib/format';
+import {
+  acquireCameraAndMicStream,
+  pausePersistentCameraStream,
+} from '../lib/mediaPermissions';
 import { MediaImage } from './MediaImage';
 
 export interface CreateStudioDraft {
@@ -146,7 +150,8 @@ export function CreateStudioModal({
   const [duration, setDuration] = useState('');
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadPhase, setUploadPhase] = useState<'idle' | 'uploading' | 'converting' | 'ready'>('idle');
-  const [pendingPublishVis, setPendingPublishVis] = useState<'published' | 'private' | null>(null);
+  const [mediaSourceKind, setMediaSourceKind] = useState<'camera' | 'gallery' | null>(null);
+  const [pendingPublishVis, setPendingPublishVis] = useState<'published' | 'unlisted' | 'private' | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -207,6 +212,7 @@ export function CreateStudioModal({
   const countdownTimerRef = useRef<number | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const uploadSeqRef = useRef(0);
+  const pendingVideoFileRef = useRef<File | null>(null);
   const localPreviewRef = useRef('');
   const customThumbSetRef = useRef(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -239,7 +245,7 @@ export function CreateStudioModal({
         // Ignore stop errors
       }
     }
-    cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
+    pausePersistentCameraStream();
     cameraStreamRef.current = null;
     setRecording(false);
     setRecordSecs(0);
@@ -258,6 +264,8 @@ export function CreateStudioModal({
     uploadAbortRef.current?.abort();
     uploadAbortRef.current = null;
     uploadSeqRef.current += 1;
+    pendingVideoFileRef.current = null;
+    setMediaSourceKind(null);
     customThumbSetRef.current = false;
     revokeLocalPreview();
     setVideoStep('picker');
@@ -336,26 +344,42 @@ export function CreateStudioModal({
     ((tab === 'short' && shortStep === 'camera') ||
       (tab === 'live' && liveStep === 'preview' && !liveHideVideo && !liveScreencast));
 
+  const startCameraPreview = async (forceRetry = false) => {
+    setCameraError('');
+    try {
+      const stream = await acquireCameraAndMicStream({ facingMode, forceRetry });
+      cameraStreamRef.current = stream;
+      if (cameraVideoRef.current) {
+        cameraVideoRef.current.srcObject = stream;
+        cameraVideoRef.current.muted = true;
+        cameraVideoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Camera access unavailable — tap Add to choose a video from your gallery.';
+      setCameraError(msg);
+    }
+  };
+
   useEffect(() => {
     if (!shouldRunCamera) {
       if (!recording) {
-        cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
+        pausePersistentCameraStream();
         cameraStreamRef.current = null;
       }
       return;
     }
+    if (recording && cameraStreamRef.current) return;
 
     let cancelled = false;
     const initCamera = async () => {
       setCameraError('');
       try {
-        cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode },
-          audio: true,
-        });
+        const stream = await acquireCameraAndMicStream({ facingMode });
         if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
+          pausePersistentCameraStream();
           return;
         }
         cameraStreamRef.current = stream;
@@ -364,9 +388,13 @@ export function CreateStudioModal({
           cameraVideoRef.current.muted = true;
           cameraVideoRef.current.play().catch(() => {});
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          setCameraError('Camera access unavailable — tap Add to choose a video from your gallery.');
+          setCameraError(
+            err instanceof Error && err.message
+              ? err.message
+              : 'Camera access unavailable — tap Add to choose a video from your gallery.'
+          );
         }
       }
     };
@@ -462,7 +490,12 @@ export function CreateStudioModal({
     });
   };
 
-  const uploadPickedVideoFile = async (file: File, targetTab: 'video' | 'short') => {
+  const uploadPickedVideoFile = async (
+    file: File,
+    targetTab: 'video' | 'short',
+    sourceKind: 'camera' | 'gallery' = 'gallery',
+    initialPendingVis: 'published' | 'unlisted' | 'private' | null = null
+  ) => {
     const looksLikeVideo =
       file.type.startsWith('video/') || ALLOWED_VIDEO_EXT_RE.test(file.name || '');
     if (!looksLikeVideo) {
@@ -483,8 +516,10 @@ export function CreateStudioModal({
     uploadAbortRef.current = controller;
     const seq = ++uploadSeqRef.current;
 
+    pendingVideoFileRef.current = file;
+    setMediaSourceKind(sourceKind);
     setError('');
-    setPendingPublishVis(null);
+    setPendingPublishVis(initialPendingVis);
     setVideoUrl('');
     setPrimeVideoUrl('');
     setQualityStatus('');
@@ -509,7 +544,7 @@ export function CreateStudioModal({
       const cleanName = file.name
         .replace(/\.[^.]+$/, '')
         .replace(/[_-]+/g, ' ')
-        .replace(/^zetflix capture \d+$/i, '')
+        .replace(/^(zetflix capture|short) \d+$/i, '')
         .trim();
       if (cleanName) {
         setTitle(
@@ -568,25 +603,56 @@ export function CreateStudioModal({
       if (uploadSeqRef.current !== seq) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       setPendingPublishVis(null);
-      setError(err instanceof Error ? err.message : 'Video upload failed');
+      setError(err instanceof Error ? err.message : 'Video upload failed — tap Upload Short to retry');
       setUploadProgress(null);
       setUploadPhase('idle');
     }
   };
 
+  const createCompatibleRecorder = (targetStream: MediaStream): MediaRecorder => {
+    const candidates = [
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp9',
+      'video/webm',
+      'video/mp4',
+    ];
+    for (const mime of candidates) {
+      try {
+        if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(mime)) {
+          return new MediaRecorder(targetStream, { mimeType: mime });
+        }
+      } catch {
+        // Try next codec
+      }
+    }
+    return new MediaRecorder(targetStream);
+  };
+
   const startShortRecordingNow = () => {
     const stream = cameraStreamRef.current;
     const videoEl = cameraVideoRef.current;
-    if (!stream) {
-      setError('Camera is not ready. Tap Add to choose a video from your gallery.');
+    if (!stream || stream.getVideoTracks().every((t) => t.readyState !== 'live')) {
+      setError('Camera is not ready. Tap Retry Camera or Add to choose a video from gallery.');
       return;
     }
 
+    setError('');
     recordedChunksRef.current = [];
     let captureStream: MediaStream = stream;
 
-    // Bake live filter, retouch, mirror, and emoji effect into recorded video via canvas when supported
-    if (videoEl && typeof HTMLCanvasElement.prototype.captureStream === 'function') {
+    const needsCanvasEffects =
+      selectedEffect.filter !== 'none' ||
+      shortRetouch ||
+      Boolean(selectedEffect.emoji) ||
+      facingMode === 'user';
+
+    if (
+      needsCanvasEffects &&
+      videoEl &&
+      videoEl.readyState >= 2 &&
+      typeof HTMLCanvasElement.prototype.captureStream === 'function'
+    ) {
       try {
         const canvas = document.createElement('canvas');
         canvas.width = 720;
@@ -625,8 +691,9 @@ export function CreateStudioModal({
           };
           drawFrame();
           const canvasStream = canvas.captureStream(30);
-          const audioTracks = stream.getAudioTracks();
-          audioTracks.forEach((t) => canvasStream.addTrack(t));
+          stream.getAudioTracks().forEach((t) => {
+            if (t.readyState === 'live') canvasStream.addTrack(t);
+          });
           captureStream = canvasStream;
         }
       } catch {
@@ -634,12 +701,26 @@ export function CreateStudioModal({
       }
     }
 
-    const mimeCandidate = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : 'video/webm';
-    const rec = new MediaRecorder(captureStream, { mimeType: mimeCandidate });
+    let rec: MediaRecorder;
+    try {
+      rec = createCompatibleRecorder(captureStream);
+    } catch {
+      if (canvasLoopRef.current) {
+        cancelAnimationFrame(canvasLoopRef.current);
+        canvasLoopRef.current = null;
+      }
+      try {
+        rec = createCompatibleRecorder(stream);
+      } catch {
+        setError('Video recording is not supported on this device browser. Use Add to pick a video.');
+        return;
+      }
+    }
+
     rec.ondataavailable = (ev) => {
-      if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+      if (ev.data && ev.data.size > 0) {
+        recordedChunksRef.current.push(ev.data);
+      }
     };
     rec.onstop = () => {
       if (canvasLoopRef.current) {
@@ -650,16 +731,27 @@ export function CreateStudioModal({
         window.clearInterval(recordTimerRef.current);
         recordTimerRef.current = null;
       }
-      const chunks = recordedChunksRef.current;
-      if (chunks.length === 0) return;
-      const blob = new Blob(chunks, { type: 'video/webm' });
-      const file = new File([blob], `Short_${Date.now()}.webm`, { type: 'video/webm' });
       setRecording(false);
-      void uploadPickedVideoFile(file, 'short');
+
+      const chunks = recordedChunksRef.current;
+      const totalSize = chunks.reduce((sum, c) => sum + c.size, 0);
+      if (chunks.length === 0 || totalSize === 0) {
+        setError('Recording was empty. Hold Record for at least 1 second or tap Add to pick a video.');
+        return;
+      }
+      const rawMime = (rec.mimeType || chunks[0]?.type || 'video/webm').split(';')[0] || 'video/webm';
+      const ext = rawMime.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(chunks, { type: rawMime });
+      const file = new File([blob], `Short_${Date.now()}.${ext}`, { type: rawMime });
+      void uploadPickedVideoFile(file, 'short', 'camera');
     };
 
     recorderRef.current = rec;
-    rec.start(400);
+    try {
+      rec.start(250);
+    } catch {
+      rec.start();
+    }
     setRecording(true);
     setRecordSecs(0);
 
@@ -668,6 +760,11 @@ export function CreateStudioModal({
         const next = prev + 1;
         if (next >= shortMaxSecs) {
           if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+            try {
+              if (recorderRef.current.state === 'recording') recorderRef.current.requestData();
+            } catch {
+              // Ignore
+            }
             recorderRef.current.stop();
           }
           return shortMaxSecs;
@@ -679,6 +776,13 @@ export function CreateStudioModal({
 
   const handleToggleShortRecord = () => {
     if (recording && recorderRef.current && recorderRef.current.state !== 'inactive') {
+      try {
+        if (recorderRef.current.state === 'recording') {
+          recorderRef.current.requestData();
+        }
+      } catch {
+        // Ignore requestData errors
+      }
       recorderRef.current.stop();
       return;
     }
@@ -720,7 +824,7 @@ export function CreateStudioModal({
       (isShortMode ? 'My New Short #shorts' : 'New ZetFlix Video');
 
     if (!videoUrl.trim()) {
-      setError('Please select or record a video file first.');
+      setError('Please record a video with the camera or choose a video file first.');
       scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -778,10 +882,26 @@ export function CreateStudioModal({
   };
 
   const handleClickPublish = (targetVis: 'published' | 'private') => {
-    const effectiveVis = targetVis === 'private' ? 'private' : visibility;
+    const effectiveVis: 'published' | 'unlisted' | 'private' =
+      targetVis === 'private' ? 'private' : visibility;
     if (uploadPhase === 'uploading' || uploadPhase === 'converting') {
-      setPendingPublishVis(effectiveVis === 'private' ? 'private' : 'published');
+      setPendingPublishVis(effectiveVis);
       onToast('Finishing HD upload — publishing automatically...');
+      return;
+    }
+    if (!videoUrl.trim() && pendingVideoFileRef.current) {
+      void uploadPickedVideoFile(
+        pendingVideoFileRef.current,
+        tab === 'short' ? 'short' : 'video',
+        mediaSourceKind ?? 'camera',
+        effectiveVis
+      );
+      onToast('Uploading your recorded video — publishing automatically...');
+      return;
+    }
+    if (!videoUrl.trim()) {
+      setError('Please record a video with the camera or choose a video from gallery first.');
+      scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     void executePublish(effectiveVis);
@@ -926,7 +1046,7 @@ export function CreateStudioModal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm ${outerPadClass}`}
+      className={`fixed inset-x-0 top-0 bottom-0 pb-[env(safe-area-inset-bottom)] z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm ${outerPadClass}`}
     >
       <div className={`bg-[#0f0f0f] text-white overflow-hidden flex flex-col ${shellClass}`}>
         {/* ================================================================
@@ -948,20 +1068,29 @@ export function CreateStudioModal({
                 <div className="px-6 text-center space-y-4 max-w-sm">
                   <VideoOff className="w-12 h-12 text-neutral-500 mx-auto" />
                   <p className="text-sm text-neutral-300">{cameraError}</p>
-                  <label className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-white text-black text-sm font-bold cursor-pointer">
-                    <ImageIcon className="w-4 h-4" />
-                    <span>Add Video from Gallery</span>
-                    <input
-                      type="file"
-                      accept="video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.3gp,.hevc,.mpeg,.mpg,.ts,.mts,.m2ts"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = '';
-                        if (f) void uploadPickedVideoFile(f, 'short');
-                      }}
-                      className="sr-only"
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void startCameraPreview(true)}
+                      className="px-4 py-2.5 rounded-full bg-[#272727] hover:bg-[#383838] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Retry Camera
+                    </button>
+                    <label className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white text-black text-xs font-bold cursor-pointer">
+                      <ImageIcon className="w-4 h-4" />
+                      <span>Add Video from Gallery</span>
+                      <input
+                        type="file"
+                        accept="video/*,.mp4,.mov,.webm,.mkv,.avi,.m4v,.3gp,.hevc,.mpeg,.mpg,.ts,.mts,.m2ts"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) void uploadPickedVideoFile(f, 'short', 'gallery');
+                        }}
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
                 </div>
               ) : (
                 <video
@@ -981,6 +1110,13 @@ export function CreateStudioModal({
               {selectedEffect.emoji && !cameraError && (
                 <div className="absolute top-20 left-6 text-5xl pointer-events-none select-none drop-shadow-xl">
                   {selectedEffect.emoji}
+                </div>
+              )}
+
+              {/* Short Camera Error Banner */}
+              {error && !cameraError && (
+                <div className="absolute top-16 inset-x-4 z-30 px-3.5 py-2 rounded-xl bg-red-600/90 text-white text-xs font-medium text-center shadow-lg">
+                  {error}
                 </div>
               )}
 
@@ -1186,7 +1322,7 @@ export function CreateStudioModal({
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         e.target.value = '';
-                        if (f) void uploadPickedVideoFile(f, 'short');
+                        if (f) void uploadPickedVideoFile(f, 'short', 'gallery');
                       }}
                       className="sr-only"
                     />
@@ -1254,13 +1390,22 @@ export function CreateStudioModal({
                       fallbackType="avatar"
                       className="w-24 h-24 rounded-full object-cover border-2 border-white/25"
                     />
-                    <span className="text-xs text-neutral-300">
+                    <span className="text-xs text-neutral-300 max-w-xs">
                       {liveScreencast
                         ? 'Screencast Mode Enabled'
                         : liveHideVideo
                           ? 'Camera Hidden'
                           : cameraError}
                     </span>
+                    {!liveHideVideo && !liveScreencast && cameraError && (
+                      <button
+                        type="button"
+                        onClick={() => void startCameraPreview(true)}
+                        className="px-4 py-2 rounded-full bg-white text-black text-xs font-bold cursor-pointer"
+                      >
+                        Retry Camera
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <video
@@ -1564,7 +1709,7 @@ export function CreateStudioModal({
                     {currentUser?.name || 'Creator'}
                   </div>
                   <div className="text-xs text-neutral-400 truncate">
-                    @{currentUser?.handle || 'creator'}
+                    @{(currentUser?.handle || 'creator').replace(/@+/g, '')}
                   </div>
                 </div>
               </div>
@@ -1911,7 +2056,7 @@ export function CreateStudioModal({
                 onDrop={(e) => {
                   e.preventDefault();
                   const dropped = e.dataTransfer.files?.[0];
-                  if (dropped) void uploadPickedVideoFile(dropped, tab === 'short' ? 'short' : 'video');
+                  if (dropped) void uploadPickedVideoFile(dropped, tab === 'short' ? 'short' : 'video', 'gallery');
                 }}
                 className="w-full max-w-md border-2 border-dashed border-white/20 hover:border-red-500 rounded-2xl p-8 flex flex-col items-center justify-center gap-3 bg-[#181818] cursor-pointer transition-colors text-center"
               >
@@ -1921,7 +2066,7 @@ export function CreateStudioModal({
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     e.target.value = '';
-                    if (f) void uploadPickedVideoFile(f, tab === 'short' ? 'short' : 'video');
+                    if (f) void uploadPickedVideoFile(f, tab === 'short' ? 'short' : 'video', 'gallery');
                   }}
                   className="sr-only"
                 />
@@ -1980,7 +2125,7 @@ export function CreateStudioModal({
                   type="button"
                   onClick={() => {
                     if (tab === 'video') setVideoStep('picker');
-                    else setShortStep(isDesktopMode ? 'picker' : 'camera');
+                    else setShortStep(mediaSourceKind === 'camera' ? 'camera' : isDesktopMode ? 'picker' : 'camera');
                   }}
                   className="p-1.5 rounded-full hover:bg-white/10 text-white cursor-pointer"
                   aria-label="Back"
@@ -2131,7 +2276,7 @@ export function CreateStudioModal({
                         {currentUser?.name || 'Creator'}
                       </div>
                       <div className="text-xs text-neutral-400 truncate">
-                        @{currentUser?.handle || 'creator'}
+                        @{(currentUser?.handle || 'creator').replace(/@+/g, '')}
                       </div>
                     </div>
                   </div>
@@ -2202,21 +2347,28 @@ export function CreateStudioModal({
                   </div>
 
                   {/* Channel Row */}
-                  <div className="px-4 py-3 flex items-center gap-3 border-t border-white/10">
-                    <MediaImage
-                      src={currentUser?.avatarUrl}
-                      alt={currentUser?.name || 'Creator'}
-                      fallbackType="avatar"
-                      className="w-10 h-10 rounded-full object-cover shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-white truncate">
-                        {currentUser?.name || 'Creator'}
-                      </div>
-                      <div className="text-xs text-neutral-400 truncate">
-                        @{currentUser?.handle || 'creator'}
+                  <div className="px-4 py-3 flex items-center justify-between gap-3 border-t border-white/10">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <MediaImage
+                        src={currentUser?.avatarUrl}
+                        alt={currentUser?.name || 'Creator'}
+                        fallbackType="avatar"
+                        className="w-10 h-10 rounded-full object-cover shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-white truncate">
+                          {currentUser?.name || 'Creator'}
+                        </div>
+                        <div className="text-xs text-neutral-400 truncate">
+                          @{(currentUser?.handle || 'creator').replace(/@+/g, '')}
+                        </div>
                       </div>
                     </div>
+                    {mediaSourceKind && (
+                      <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 shrink-0">
+                        {mediaSourceKind === 'camera' ? 'Camera Video Ready' : 'Gallery Video'}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}

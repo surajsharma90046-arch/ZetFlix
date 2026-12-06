@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import {
   ArrowLeft,
+  ArrowLeftRight,
+  BadgeCheck,
   Bell,
   CheckCheck,
   ChevronRight,
@@ -29,6 +31,7 @@ import type { ActiveView, AuthUser, NotificationItem, UserSettings } from '../ty
 import type { AccountPanelType } from './AccountPanelsModal';
 import { formatRelativeTime } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface HeaderProps {
   user: AuthUser | null;
@@ -36,6 +39,7 @@ interface HeaderProps {
   searchQuery: string;
   deviceMode: UserSettings['interfaceMode'];
   detectedLabel: string;
+  hideDeviceSwitcher?: boolean;
   notifications: NotificationItem[];
   onCycleDeviceMode: () => void;
   onSearchChange: (value: string) => void;
@@ -45,6 +49,8 @@ interface HeaderProps {
   onToggleSidebar: () => void;
   onOpenCreate: (tab: 'video' | 'short' | 'live' | 'post') => void;
   onOpenAuth: () => void;
+  onOpenSwitchAccount: () => void;
+  onOpenPaymentModal?: () => void;
   onLogout: () => void;
   onSelectNotification: (item: NotificationItem) => void;
   onMarkAllNotificationsRead: () => void;
@@ -57,6 +63,7 @@ export function Header({
   searchQuery,
   deviceMode,
   detectedLabel,
+  hideDeviceSwitcher = false,
   notifications,
   onCycleDeviceMode,
   onSearchChange,
@@ -66,6 +73,8 @@ export function Header({
   onToggleSidebar,
   onOpenCreate,
   onOpenAuth,
+  onOpenSwitchAccount,
+  onOpenPaymentModal,
   onLogout,
   onSelectNotification,
   onMarkAllNotificationsRead,
@@ -176,15 +185,17 @@ export function Header({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onCycleDeviceMode}
-            title="Switch adaptive layout (Auto / Android / iOS / Tablet / Desktop)"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#202020] hover:bg-[#2c2c2c] border border-white/10 text-[11px] font-medium text-neutral-300 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            <DeviceIcon className="w-3.5 h-3.5 text-neutral-300" />
-            <span>{detectedLabel}</span>
-          </button>
+          {!hideDeviceSwitcher && (
+            <button
+              type="button"
+              onClick={onCycleDeviceMode}
+              title="Switch adaptive layout (Auto / Android / iOS / Tablet / Desktop)"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#202020] hover:bg-[#2c2c2c] border border-white/10 text-[11px] font-medium text-neutral-300 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <DeviceIcon className="w-3.5 h-3.5 text-neutral-300" />
+              <span>{detectedLabel}</span>
+            </button>
+          )}
         </div>
 
         {/* Center: Search Bar (Desktop only, hidden in Mobile Dashboard mode) */}
@@ -417,9 +428,19 @@ export function Header({
             <Search className="w-5 h-5" />
           </button>
 
-          {/* Desktop Settings + Account Avatar/Login (Hidden on mobile & Mobile Dashboard mode) */}
+          {/* Desktop Blue Tick + Settings + Account Avatar/Login */}
           {!isForcedMobile && (
             <>
+              {onOpenPaymentModal && (
+                <button
+                  type="button"
+                  onClick={onOpenPaymentModal}
+                  className="hidden lg:inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-xs font-bold text-sky-300 cursor-pointer shrink-0 transition-colors"
+                >
+                  <BadgeCheck className="w-3.5 h-3.5 text-sky-400" />
+                  <span>{user?.isVerified ? 'Blue Tick Active' : 'Get Blue Tick'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('settings')}
@@ -456,8 +477,13 @@ export function Header({
                           className="w-10 h-10 rounded-full object-cover shrink-0"
                         />
                         <div className="min-w-0">
-                          <div className="text-sm font-semibold text-white truncate">{user.name}</div>
-                          <div className="text-xs text-neutral-400 truncate">@{user.handle}</div>
+                          <div className="text-sm font-semibold text-white flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{user.name}</span>
+                            <VerifiedBadge verified={user.isVerified} size="xs" />
+                          </div>
+                          <div className="text-xs text-neutral-400 truncate">
+                            @{user.handle.replace(/@+/g, '')}
+                          </div>
                         </div>
                       </div>
                       <button
@@ -469,7 +495,21 @@ export function Header({
                         className="w-full px-4 py-2.5 flex items-center gap-3 text-sm text-white hover:bg-white/10 text-left cursor-pointer"
                       >
                         <User className="w-4 h-4 text-neutral-300" />
-                        <span>Edit profile & channel</span>
+                        <span>Your profile & channel</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onOpenSwitchAccount();
+                        }}
+                        className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-sm text-white hover:bg-white/10 text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-3 min-w-0">
+                          <ArrowLeftRight className="w-4 h-4 text-sky-400 shrink-0" />
+                          <span className="truncate">Switch account</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 text-neutral-500 shrink-0" />
                       </button>
                       <button
                         type="button"
@@ -491,17 +531,6 @@ export function Header({
                         type="button"
                         onClick={() => {
                           setAccountMenuOpen(false);
-                          onOpenAuth();
-                        }}
-                        className="w-full px-4 py-2.5 flex items-center gap-3 text-sm text-white hover:bg-white/10 text-left cursor-pointer"
-                      >
-                        <Users className="w-4 h-4 text-neutral-300" />
-                        <span>Switch account</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
                           onOpenPanel('family');
                         }}
                         className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-sm text-white hover:bg-white/10 text-left cursor-pointer"
@@ -517,13 +546,14 @@ export function Header({
                         type="button"
                         onClick={() => {
                           setAccountMenuOpen(false);
-                          onOpenPanel('memberships');
+                          if (onOpenPaymentModal) onOpenPaymentModal();
+                          else onOpenPanel('memberships');
                         }}
                         className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-sm text-white hover:bg-white/10 text-left cursor-pointer"
                       >
                         <span className="flex items-center gap-3">
-                          <CreditCard className="w-4 h-4 text-neutral-300" />
-                          <span>Purchases and memberships</span>
+                          <BadgeCheck className="w-4 h-4 text-sky-400" />
+                          <span>Buy Membership / Blue Tick</span>
                         </span>
                         <ChevronRight className="w-4 h-4 text-neutral-500" />
                       </button>

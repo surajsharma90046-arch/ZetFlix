@@ -1,14 +1,11 @@
-import { useState } from 'react';
-import { X, UserCheck } from 'lucide-react';
-import type { AuthUser, ChannelProfile } from '../types';
-import { api, setStoredToken } from '../lib/api';
+import { useEffect, useState } from 'react';
+import { ShieldCheck, X } from 'lucide-react';
+import type { AuthUser } from '../types';
+import { api, ApiError, setStoredToken } from '../lib/api';
 import { useFirebase } from '../contexts/FirebaseContext';
-import { MediaImage } from './MediaImage';
-import { formatSubscribers } from '../lib/format';
 
 interface AuthModalProps {
   open: boolean;
-  demoAccounts: ChannelProfile[];
   onClose: () => void;
   onAuthenticated: (user: AuthUser) => void;
   onToast: (msg: string) => void;
@@ -16,16 +13,30 @@ interface AuthModalProps {
 
 export function AuthModal({
   open,
-  demoAccounts,
   onClose,
   onAuthenticated,
   onToast,
 }: AuthModalProps) {
   const { signInWithGoogle, syncAccountToFirestore } = useFirebase();
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [existingPassword, setExistingPassword] = useState('');
+  const [needsReplaceVerify, setNeedsReplaceVerify] = useState(false);
+  const [replaceGoogleAccount, setReplaceGoogleAccount] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setEmail('');
+      setPassword('');
+      setExistingPassword('');
+      setNeedsReplaceVerify(false);
+      setReplaceGoogleAccount(false);
+      setError('');
+    }
+  }, [open]);
 
   if (!open) return null;
 
@@ -34,15 +45,19 @@ export function AuthModal({
     setSubmitting(true);
     try {
       const { idToken } = await signInWithGoogle();
-      const res = await api.firebaseSignIn(idToken);
+      const res = await api.firebaseSignIn(idToken, replaceGoogleAccount);
       setStoredToken(res.token);
       await syncAccountToFirestore(res.user).catch(() => {});
       onAuthenticated(res.user);
-      onToast(
-        res.isNewAccount
-          ? `Google account connected & created as ${res.user.name}`
-          : `Logged in with Google as ${res.user.name}`
-      );
+      if (res.replacedPrevious) {
+        onToast(`Previous account permanently deleted. Fresh account created as ${res.user.name}`);
+      } else {
+        onToast(
+          res.isNewAccount
+            ? `Google account created as ${res.user.name}`
+            : `Logged in with Google as ${res.user.name}`
+        );
+      }
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google Sign-In failed');
@@ -56,35 +71,35 @@ export function AuthModal({
     setError('');
     setSubmitting(true);
     try {
-      const res = await api.continueWithEmail({ email: email.trim(), password });
-      setStoredToken(res.token);
-      onAuthenticated(res.user);
-      onToast(
-        res.isNewAccount
-          ? `Account created & logged in as ${res.user.name}. You can edit your profile anytime on Account.`
-          : `Logged in as ${res.user.name}`
-      );
-      setEmail('');
+      const targetEmail = email.trim();
+      if (mode === 'register') {
+        const res = await api.register({
+          email: targetEmail,
+          password,
+          ...(needsReplaceVerify && existingPassword ? { existingPassword } : {}),
+        });
+        setStoredToken(res.token);
+        onAuthenticated(res.user);
+        onToast(
+          res.replacedPrevious
+            ? `First account permanently deleted. New account created as ${res.user.name}`
+            : `Account created & logged in as ${res.user.name}`
+        );
+      } else {
+        const res = await api.login({ identifier: targetEmail, password });
+        setStoredToken(res.token);
+        onAuthenticated(res.user);
+        onToast(`Logged in as ${res.user.name}`);
+      }
       setPassword('');
+      setExistingPassword('');
+      setNeedsReplaceVerify(false);
       onClose();
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'REPLACE_REQUIRES_PASSWORD') {
+        setNeedsReplaceVerify(true);
+      }
       setError(err instanceof Error ? err.message : 'Authentication failed');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleDemoSignIn = async (demoUserId: string) => {
-    setError('');
-    setSubmitting(true);
-    try {
-      const res = await api.login({ demoUserId });
-      setStoredToken(res.token);
-      onAuthenticated(res.user);
-      onToast(`Switched account to ${res.user.name}`);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not switch account');
     } finally {
       setSubmitting(false);
     }
@@ -101,9 +116,11 @@ export function AuthModal({
               className="w-8 h-8 rounded-lg object-cover shrink-0"
             />
             <div>
-              <h2 className="text-lg font-bold text-white">Login to ZetFlix</h2>
+              <h2 className="text-lg font-bold text-white">
+                {mode === 'login' ? 'Login to ZetFlix' : 'Create ZetFlix Account'}
+              </h2>
               <p className="text-xs text-neutral-400">
-                Enter your Gmail & password to continue automatically
+                Sign in with any Gmail — private isolated storage
               </p>
             </div>
           </div>
@@ -117,9 +134,42 @@ export function AuthModal({
           </button>
         </div>
 
-        <p className="text-xs text-neutral-300 bg-[#0f0f0f] border border-white/10 rounded-xl px-3.5 py-2.5 mb-4 leading-relaxed">
-          New Gmail accounts are created automatically with a starter channel name and @handle. You can edit your name, handle, and photo later on your Account page.
-        </p>
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#0f0f0f] border border-white/10 mb-4">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('login');
+              setNeedsReplaceVerify(false);
+              setError('');
+            }}
+            className={`py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              mode === 'login' ? 'bg-[#272727] text-white' : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            Login
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('register');
+              setError('');
+            }}
+            className={`py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              mode === 'register' ? 'bg-[#272727] text-white' : 'text-neutral-400 hover:text-white'
+            }`}
+          >
+            Create Account
+          </button>
+        </div>
+
+        <div className="text-xs text-neutral-300 bg-[#0f0f0f] border border-white/10 rounded-xl px-3.5 py-2.5 mb-4 leading-relaxed flex items-start gap-2">
+          <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+          <span>
+            {mode === 'register'
+              ? 'Each Gmail gets its own private storage and channels. After login, open Profile → Switch account to create or switch accounts under your own Gmail.'
+              : 'Choose any Google / Gmail account to sign in. Only you can view or switch between accounts under your own Gmail.'}
+          </span>
+        </div>
 
         {error && (
           <div className="mb-4 px-3 py-2.5 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-xs">
@@ -131,7 +181,7 @@ export function AuthModal({
           type="button"
           disabled={submitting}
           onClick={handleGoogleSignIn}
-          className="w-full py-2.5 px-4 mb-4 rounded-lg bg-white hover:bg-neutral-200 disabled:opacity-60 text-black text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+          className="w-full py-2.5 px-4 mb-2.5 rounded-lg bg-white hover:bg-neutral-200 disabled:opacity-60 text-black text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
         >
           <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -151,13 +201,25 @@ export function AuthModal({
               d="M12 4.65c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.08 1.08 15.3 0 12 0 7.19 0 3.03 2.86 1.02 6.86l4.01 3.14c.98-2.94 3.73-5.35 6.97-5.35Z"
             />
           </svg>
-          <span>Continue with Google</span>
+          <span>Continue with Google (Choose Gmail)</span>
         </button>
+
+        {mode === 'register' && (
+          <label className="flex items-center gap-2 text-[11px] text-neutral-400 mb-4 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={replaceGoogleAccount}
+              onChange={(e) => setReplaceGoogleAccount(e.target.checked)}
+              className="rounded border-white/20 bg-[#0f0f0f]"
+            />
+            <span>If Google account already exists, permanently delete the old one and start fresh</span>
+          </label>
+        )}
 
         <div className="relative flex items-center justify-center mb-4">
           <div className="border-t border-white/10 w-full" />
           <span className="px-3 text-[11px] text-neutral-400 bg-[#181818] shrink-0">
-            or login with Gmail & Password
+            or {mode === 'login' ? 'login' : 'register'} with Email & Password
           </span>
           <div className="border-t border-white/10 w-full" />
         </div>
@@ -178,60 +240,50 @@ export function AuthModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-neutral-300 mb-1">Password</label>
+            <label className="block text-xs font-medium text-neutral-300 mb-1">
+              {mode === 'register' ? 'New Password (8+ chars, letters & numbers)' : 'Password'}
+            </label>
             <input
               type="password"
               required
-              minLength={4}
+              minLength={mode === 'register' ? 8 : 1}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 4 characters"
+              placeholder={mode === 'register' ? 'At least 8 characters (letters & numbers)' : 'Enter your password'}
               className="w-full px-3.5 py-2.5 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none focus:border-red-500"
             />
           </div>
+
+          {mode === 'register' && needsReplaceVerify && (
+            <div>
+              <label className="block text-xs font-medium text-amber-300 mb-1">
+                Previous Account Password (to confirm permanent deletion)
+              </label>
+              <input
+                type="password"
+                required
+                value={existingPassword}
+                onChange={(e) => setExistingPassword(e.target.value)}
+                placeholder="Enter your existing account password"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0f0f0f] border border-amber-500/40 text-sm text-white outline-none focus:border-amber-400"
+              />
+            </div>
+          )}
 
           <button
             type="submit"
             disabled={submitting}
             className="w-full py-2.5 rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
           >
-            {submitting ? 'Logging in...' : 'Login with Gmail & Password'}
+            {submitting
+              ? mode === 'register'
+                ? 'Creating account...'
+                : 'Logging in...'
+              : mode === 'register'
+                ? 'Create Account'
+                : 'Login'}
           </button>
         </form>
-
-        {demoAccounts.length > 0 && (
-          <div className="mt-6 pt-5 border-t border-white/10">
-            <div className="flex items-center gap-2 text-xs font-semibold text-neutral-300 mb-3">
-              <UserCheck className="w-4 h-4 text-neutral-400" />
-              <span>Quick Switch Existing Account</span>
-            </div>
-            <div className="grid grid-cols-1 gap-2">
-              {demoAccounts.map((acc) => (
-                <button
-                  key={acc.id}
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => handleDemoSignIn(acc.id)}
-                  className="flex items-center gap-3 p-2 rounded-xl bg-[#0f0f0f] hover:bg-[#272727] border border-white/5 text-left transition-colors cursor-pointer"
-                >
-                  <MediaImage
-                    src={acc.avatarUrl}
-                    alt={acc.name}
-                    fallbackType="avatar"
-                    className="w-9 h-9 rounded-full object-cover shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-white truncate">{acc.name}</div>
-                    <div className="text-xs text-neutral-400 truncate">
-                      @{acc.handle} · {formatSubscribers(acc.subscriberCount)}
-                    </div>
-                  </div>
-                  <span className="text-xs font-medium text-red-400 shrink-0">Use</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

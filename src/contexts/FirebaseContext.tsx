@@ -46,6 +46,80 @@ function sanitizeId(raw: string): string {
   return cleaned || 'item_1';
 }
 
+const ALLOWED_QUALITIES = new Set([
+  'Auto',
+  '144p',
+  '240p',
+  '360p',
+  '480p',
+  '720p 60',
+  '1080p 60 HD',
+  '1080p 60 Prime HD',
+]);
+const ALLOWED_INTERFACE_MODES = new Set(['auto', 'desktop', 'android', 'ios', 'tablet']);
+const ALLOWED_PLANS = new Set(['none', 'individual', 'family', 'student']);
+const ALLOWED_BILLING_MODES = new Set(['one_time', 'autopay']);
+
+function buildPrivateAccountPayload(settings: UserSettings, email: string) {
+  const safeEmail = (email || 'user@zetflix.app').trim().slice(0, 160);
+  const safeLocation = (settings.location || 'India').trim().slice(0, 80) || 'India';
+  const defaultQuality = ALLOWED_QUALITIES.has(settings.defaultQuality) ? settings.defaultQuality : 'Auto';
+  const interfaceMode = ALLOWED_INTERFACE_MODES.has(settings.interfaceMode) ? settings.interfaceMode : 'auto';
+  const membershipPlan = ALLOWED_PLANS.has(settings.membershipPlan) ? settings.membershipPlan : 'none';
+  const membershipBillingMode =
+    settings.membershipBillingMode && ALLOWED_BILLING_MODES.has(settings.membershipBillingMode)
+      ? settings.membershipBillingMode
+      : 'one_time';
+  const rawSpeed = Number(settings.playbackSpeed ?? 1);
+  const playbackSpeed = Number.isFinite(rawSpeed) ? Math.max(0.125, Math.min(3.0, rawSpeed)) : 1;
+  const rawLimit = Number(settings.screenTimeLimitMins ?? 0);
+  const screenTimeLimitMins = Number.isFinite(rawLimit)
+    ? Math.max(0, Math.min(1440, Math.round(rawLimit)))
+    : 0;
+  const rawAmount = settings.membershipLastAmountInr;
+  const membershipLastAmountInr =
+    typeof rawAmount === 'number' && Number.isFinite(rawAmount) && rawAmount >= 0
+      ? Math.min(1000000, rawAmount)
+      : null;
+
+  return {
+    email: safeEmail.length >= 3 ? safeEmail : 'user@zetflix.app',
+    location: safeLocation,
+    defaultQuality,
+    interfaceMode,
+    membershipPlan,
+    membershipBillingMode,
+    membershipStartedAt:
+      typeof settings.membershipStartedAt === 'string' && settings.membershipStartedAt.length > 0
+        ? settings.membershipStartedAt.slice(0, 64)
+        : null,
+    membershipExpiresAt:
+      typeof settings.membershipExpiresAt === 'string' && settings.membershipExpiresAt.length > 0
+        ? settings.membershipExpiresAt.slice(0, 64)
+        : null,
+    membershipAutoPayPendingApproval: Boolean(settings.membershipAutoPayPendingApproval),
+    membershipLastPaymentRef:
+      typeof settings.membershipLastPaymentRef === 'string' && settings.membershipLastPaymentRef.length > 0
+        ? settings.membershipLastPaymentRef.slice(0, 128)
+        : null,
+    membershipLastAmountInr,
+    autoplay: Boolean(settings.autoplay),
+    subtitlesEnabled: Boolean(settings.subtitlesEnabled),
+    stableVolume: Boolean(settings.stableVolume),
+    volumeBoost: Boolean(settings.volumeBoost),
+    shortsMuted: Boolean(settings.shortsMuted),
+    playbackSpeed,
+    restrictedMode: Boolean(settings.restrictedMode),
+    screenTimeLimitMins,
+    pauseHistory: Boolean(settings.pauseHistory),
+    privateSubscriptions: Boolean(settings.privateSubscriptions),
+    notifyUploads: Boolean(settings.notifyUploads),
+    notifyLive: Boolean(settings.notifyLive),
+    notifyComments: Boolean(settings.notifyComments),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firebaseReady, setFirebaseReady] = useState(false);
@@ -79,6 +153,10 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   }, [firebaseReady, firebaseUser]);
 
   const signInWithGoogle = useCallback(async () => {
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
+    }
     const cred = await signInWithPopup(auth, googleProvider);
     const idToken = await cred.user.getIdToken();
     return { user: cred.user, idToken };
@@ -98,27 +176,33 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     const userPath = `users/${uid}`;
     const userRef = doc(db, 'users', uid);
 
+    let userSnap;
     try {
-      const snap = await getDoc(userRef);
-      if (!snap.exists()) {
+      userSnap = await getDoc(userRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, userPath);
+    }
+
+    try {
+      if (!userSnap.exists()) {
         await setDoc(userRef, {
           uid,
-          name: user.name.slice(0, 60) || 'ZetFlix Creator',
-          handle: sanitizeHandle(user.handle),
-          avatarUrl: user.avatarUrl.slice(0, 500),
-          bannerUrl: user.bannerUrl.slice(0, 500),
-          bio: user.bio.slice(0, 500),
+          name: (user.name || '').slice(0, 60) || 'ZetFlix Creator',
+          handle: sanitizeHandle(user.handle || ''),
+          avatarUrl: (user.avatarUrl || '').slice(0, 500),
+          bannerUrl: (user.bannerUrl || '').slice(0, 500),
+          bio: (user.bio || '').slice(0, 60000),
           subscriberCount: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
         await updateDoc(userRef, {
-          name: user.name.slice(0, 60) || 'ZetFlix Creator',
-          handle: sanitizeHandle(user.handle),
-          avatarUrl: user.avatarUrl.slice(0, 500),
-          bannerUrl: user.bannerUrl.slice(0, 500),
-          bio: user.bio.slice(0, 500),
+          name: (user.name || '').slice(0, 60) || 'ZetFlix Creator',
+          handle: sanitizeHandle(user.handle || ''),
+          avatarUrl: (user.avatarUrl || '').slice(0, 500),
+          bannerUrl: (user.bannerUrl || '').slice(0, 500),
+          bio: (user.bio || '').slice(0, 60000),
           updatedAt: serverTimestamp(),
         });
       }
@@ -128,31 +212,20 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
     const privatePath = `users/${uid}/private/account`;
     const privateRef = doc(db, 'users', uid, 'private', 'account');
+    let privateSnap;
     try {
-      const snap = await getDoc(privateRef);
-      const settingsPayload = {
-        email: (fbUser.email || user.email).slice(0, 160),
-        location: (user.settings.location || 'India').slice(0, 80),
-        defaultQuality: user.settings.defaultQuality,
-        interfaceMode: user.settings.interfaceMode,
-        membershipPlan: user.settings.membershipPlan,
-        autoplay: Boolean(user.settings.autoplay),
-        subtitlesEnabled: Boolean(user.settings.subtitlesEnabled),
-        stableVolume: Boolean(user.settings.stableVolume),
-        volumeBoost: Boolean(user.settings.volumeBoost),
-        shortsMuted: Boolean(user.settings.shortsMuted),
-        playbackSpeed: Number(user.settings.playbackSpeed ?? 1),
-        restrictedMode: Boolean(user.settings.restrictedMode),
-        screenTimeLimitMins: Math.max(0, Math.min(1440, Math.round(user.settings.screenTimeLimitMins ?? 0))),
-        pauseHistory: Boolean(user.settings.pauseHistory),
-        privateSubscriptions: Boolean(user.settings.privateSubscriptions),
-        notifyUploads: Boolean(user.settings.notifyUploads),
-        notifyLive: Boolean(user.settings.notifyLive),
-        notifyComments: Boolean(user.settings.notifyComments),
-        updatedAt: serverTimestamp(),
-      };
+      privateSnap = await getDoc(privateRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, privatePath);
+    }
 
-      if (!snap.exists()) {
+    try {
+      const settingsPayload = buildPrivateAccountPayload(
+        user.settings,
+        fbUser.email || user.email
+      );
+
+      if (!privateSnap.exists()) {
         await setDoc(privateRef, {
           uid,
           ...settingsPayload,
@@ -173,34 +246,29 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     const privatePath = `users/${uid}/private/account`;
     const privateRef = doc(db, 'users', uid, 'private', 'account');
 
+    let snap;
     try {
-      const snap = await getDoc(privateRef);
-      const payload = {
-        email: (fbUser.email || email || 'user@zetflix.app').slice(0, 160),
-        location: (settings.location || 'India').slice(0, 80),
-        defaultQuality: settings.defaultQuality,
-        interfaceMode: settings.interfaceMode,
-        membershipPlan: settings.membershipPlan,
-        autoplay: Boolean(settings.autoplay),
-        subtitlesEnabled: Boolean(settings.subtitlesEnabled),
-        stableVolume: Boolean(settings.stableVolume),
-        volumeBoost: Boolean(settings.volumeBoost),
-        shortsMuted: Boolean(settings.shortsMuted),
-        playbackSpeed: Number(settings.playbackSpeed ?? 1),
-        restrictedMode: Boolean(settings.restrictedMode),
-        screenTimeLimitMins: Math.max(0, Math.min(1440, Math.round(settings.screenTimeLimitMins ?? 0))),
-        pauseHistory: Boolean(settings.pauseHistory),
-        privateSubscriptions: Boolean(settings.privateSubscriptions),
-        notifyUploads: Boolean(settings.notifyUploads),
-        notifyLive: Boolean(settings.notifyLive),
-        notifyComments: Boolean(settings.notifyComments),
-        updatedAt: serverTimestamp(),
-      };
-      if (snap.exists()) {
+      snap = await getDoc(privateRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, privatePath);
+    }
+
+    try {
+      const payload = buildPrivateAccountPayload(
+        settings,
+        fbUser.email || email || 'user@zetflix.app'
+      );
+      if (!snap.exists()) {
+        await setDoc(privateRef, {
+          uid,
+          ...payload,
+          createdAt: serverTimestamp(),
+        });
+      } else {
         await updateDoc(privateRef, payload);
       }
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, privatePath);
+      handleFirestoreError(error, OperationType.WRITE, privatePath);
     }
   }, []);
 

@@ -19,4 +19,4 @@
 9. **Private Video Scraping**: User B reading or listing `/videos` where `visibility == "private"`.
 10. **Array Exhaustion**: Sending `tags` with 25 items or non-string `tags[0] = 123`.
 11. **Orphaned Watch History**: Writing `/users/{myUid}/watchHistory/{h}` before `/users/{myUid}` exists.
-12. **Unbounded Title / Bio DoS**: Writing a 5,000-character `bio` or `title`.
+12. **Unbounded Title / Bio DoS**: Writing a 70,000-character `bio` or 5,000-character `title`.

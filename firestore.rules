@@ -71,7 +71,7 @@ service cloud.firestore {
         && data.bannerUrl is string
         && data.bannerUrl.size() <= 500
         && data.bio is string
-        && data.bio.size() <= 500
+        && data.bio.size() <= 60000
         && data.subscriberCount is int
         && data.subscriberCount >= 0
         && data.subscriberCount <= 1000000000
@@ -87,6 +87,12 @@ service cloud.firestore {
           'defaultQuality',
           'interfaceMode',
           'membershipPlan',
+          'membershipBillingMode',
+          'membershipStartedAt',
+          'membershipExpiresAt',
+          'membershipAutoPayPendingApproval',
+          'membershipLastPaymentRef',
+          'membershipLastAmountInr',
           'autoplay',
           'subtitlesEnabled',
           'stableVolume',
@@ -110,6 +116,12 @@ service cloud.firestore {
           'defaultQuality',
           'interfaceMode',
           'membershipPlan',
+          'membershipBillingMode',
+          'membershipStartedAt',
+          'membershipExpiresAt',
+          'membershipAutoPayPendingApproval',
+          'membershipLastPaymentRef',
+          'membershipLastAmountInr',
           'autoplay',
           'subtitlesEnabled',
           'stableVolume',
@@ -148,6 +160,12 @@ service cloud.firestore {
         ]
         && data.interfaceMode in ['auto', 'desktop', 'android', 'ios', 'tablet']
         && data.membershipPlan in ['none', 'individual', 'family', 'student']
+        && ((data.membershipBillingMode is string && data.membershipBillingMode in ['one_time', 'autopay'] && data.membershipBillingMode.size() <= 32) || data.membershipBillingMode == null)
+        && ((data.membershipStartedAt is string && data.membershipStartedAt.size() <= 64) || data.membershipStartedAt == null)
+        && ((data.membershipExpiresAt is string && data.membershipExpiresAt.size() <= 64) || data.membershipExpiresAt == null)
+        && (data.membershipAutoPayPendingApproval is bool || data.membershipAutoPayPendingApproval == null)
+        && ((data.membershipLastPaymentRef is string && data.membershipLastPaymentRef.size() <= 128) || data.membershipLastPaymentRef == null)
+        && ((data.membershipLastAmountInr is number && data.membershipLastAmountInr >= 0 && data.membershipLastAmountInr <= 1000000) || data.membershipLastAmountInr == null)
         && data.autoplay is bool
         && data.subtitlesEnabled is bool
         && data.stableVolume is bool
@@ -284,7 +302,7 @@ service cloud.firestore {
         allow get: if isOwner(userId)
           && isValidId(docId)
           && docId == 'account'
-          && existing().uid == request.auth.uid;
+          && (resource == null || existing().uid == request.auth.uid);
         allow list: if isOwner(userId) && existing().uid == request.auth.uid;
 
         allow create: if isVerifiedUser()
@@ -294,9 +312,7 @@ service cloud.firestore {
           && isValidPrivateAccount(incoming())
           && incoming().uid == userId
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+          && incoming().updatedAt == request.time;
 
         allow update: if isVerifiedUser()
           && isOwner(userId)
@@ -307,14 +323,18 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'email',
             'location',
             'defaultQuality',
             'interfaceMode',
             'membershipPlan',
+            'membershipBillingMode',
+            'membershipStartedAt',
+            'membershipExpiresAt',
+            'membershipAutoPayPendingApproval',
+            'membershipLastPaymentRef',
+            'membershipLastAmountInr',
             'autoplay',
             'subtitlesEnabled',
             'stableVolume',
@@ -338,7 +358,8 @@ service cloud.firestore {
       match /watchHistory/{historyId} {
         allow get: if isOwner(userId)
           && isValidId(historyId)
-          && existing().uid == request.auth.uid
+          && (resource == null || existing().uid == request.auth.uid)
+          && exists(/databases/$(database)/documents/users/$(userId))
           && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
         allow list: if isOwner(userId) && existing().uid == request.auth.uid;
 
@@ -349,6 +370,7 @@ service cloud.firestore {
           && incoming().id == historyId
           && incoming().uid == userId
           && incoming().watchedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
           && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
 
         allow update: if isVerifiedUser()
@@ -360,6 +382,7 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().videoId == existing().videoId
           && incoming().watchedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
           && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title',
@@ -371,6 +394,7 @@ service cloud.firestore {
           && isOwner(userId)
           && isValidId(historyId)
           && existing().uid == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId))
           && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
       }
     }
@@ -378,7 +402,7 @@ service cloud.firestore {
     // Video & Short Metadata
     match /videos/{videoId} {
       allow get: if isValidId(videoId)
-        && (existing().visibility == 'published' || (isSignedIn() && existing().ownerId == request.auth.uid));
+        && ((resource == null && isSignedIn()) || (resource != null && (existing().visibility == 'published' || (isSignedIn() && existing().ownerId == request.auth.uid))));
       allow list: if existing().visibility == 'published'
         || (isSignedIn() && existing().ownerId == request.auth.uid);
 

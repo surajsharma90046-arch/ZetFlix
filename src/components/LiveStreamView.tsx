@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  acquireCameraAndMicStream,
+  pausePersistentCameraStream,
+} from '../lib/mediaPermissions';
+import {
   Camera,
   MonitorUp,
   Radio,
@@ -13,12 +17,14 @@ import type { AuthUser, LiveChatMessage, LiveStreamItem, VideoItem } from '../ty
 import { api } from '../lib/api';
 import { formatRelativeTime, formatSubscribers } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface LiveStreamViewProps {
   streams: LiveStreamItem[];
   activeStream: LiveStreamItem | null;
   currentUser: AuthUser | null;
   wsSocket: WebSocket | null;
+  hideBackButton?: boolean;
   onSelectStream: (stream: LiveStreamItem | null) => void;
   onStartNewLive: () => void;
   onStreamEnded: (streamId: string, vod: VideoItem | null) => void;
@@ -33,6 +39,7 @@ export function LiveStreamView({
   activeStream,
   currentUser,
   wsSocket,
+  hideBackButton = false,
   onSelectStream,
   onStartNewLive,
   onStreamEnded,
@@ -131,11 +138,16 @@ export function LiveStreamView({
     let frameTimer: number | null = null;
     let animId = 0;
 
+    let mediaSourceKind: 'camera' | 'screen' | 'studio' = 'studio';
     const stopMedia = () => {
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
-      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      if (mediaSourceKind === 'camera') {
+        pausePersistentCameraStream();
+      } else {
+        mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+      }
       mediaStreamRef.current = null;
       setIsRecording(false);
     };
@@ -143,15 +155,17 @@ export function LiveStreamView({
     const startBroadcastLoop = async () => {
       stopMedia();
       recordedChunksRef.current = [];
+      mediaSourceKind = sourceMode;
 
       if (sourceMode === 'camera' || sourceMode === 'screen') {
         try {
           const stream =
             sourceMode === 'camera'
-              ? await navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+              ? await acquireCameraAndMicStream()
               : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
           if (cancelled) {
-            stream.getTracks().forEach((t) => t.stop());
+            if (sourceMode === 'camera') pausePersistentCameraStream();
+            else stream.getTracks().forEach((t) => t.stop());
             return;
           }
           mediaStreamRef.current = stream;
@@ -205,7 +219,7 @@ export function LiveStreamView({
 
             ctx.fillStyle = '#a3a3a3';
             ctx.font = '500 15px system-ui, sans-serif';
-            ctx.fillText(`@${activeStream.channelHandle} · Live on ZetFlix`, w / 2, h / 2 + 12);
+            ctx.fillText(`@${activeStream.channelHandle.replace(/@+/g, '')} · Live on ZetFlix`, w / 2, h / 2 + 12);
 
             const bars = 28;
             const bw = 8;
@@ -308,14 +322,16 @@ export function LiveStreamView({
     return (
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => onSelectStream(null)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#272727] hover:bg-[#383838] text-xs font-semibold text-white cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>All Live Streams</span>
-          </button>
+          {!hideBackButton && (
+            <button
+              type="button"
+              onClick={() => onSelectStream(null)}
+              className="hidden md:inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#272727] hover:bg-[#383838] text-xs font-semibold text-white cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>All Live Streams</span>
+            </button>
+          )}
 
           {isBroadcaster && (
             <div className="flex flex-wrap items-center gap-2">
@@ -411,7 +427,7 @@ export function LiveStreamView({
                 <button
                   type="button"
                   onClick={() => onOpenChannel(activeStream.channelId)}
-                  className="w-10 h-10 rounded-full overflow-hidden cursor-pointer"
+                  className="w-10 h-10 rounded-full overflow-hidden cursor-pointer shrink-0"
                 >
                   <MediaImage
                     src={activeStream.channelAvatar}
@@ -424,9 +440,10 @@ export function LiveStreamView({
                   <button
                     type="button"
                     onClick={() => onOpenChannel(activeStream.channelId)}
-                    className="text-sm font-bold text-white hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-sm font-bold text-white hover:underline cursor-pointer"
                   >
-                    {activeStream.channelName}
+                    <span>{activeStream.channelName}</span>
+                    <VerifiedBadge verified={activeStream.channelVerified} size="sm" />
                   </button>
                   <p className="text-xs text-neutral-400 tabular-nums">
                     {formatSubscribers(activeStream.channelSubscriberCount)} · {activeStream.category}
@@ -473,8 +490,9 @@ export function LiveStreamView({
                       className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
                     />
                     <div className="min-w-0 text-xs leading-relaxed">
-                      <span className="font-semibold text-neutral-300 mr-1.5">
-                        @{m.userHandle}
+                      <span className="font-semibold text-neutral-300 mr-1.5 inline-flex items-center gap-1">
+                        <span>@{m.userHandle.replace(/@+/g, '')}</span>
+                        <VerifiedBadge verified={m.userVerified} size="xs" />
                       </span>
                       <span className="text-white break-words">{m.text}</span>
                     </div>
@@ -575,8 +593,10 @@ export function LiveStreamView({
                 />
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold text-white line-clamp-2">{st.title}</h3>
-                  <p className="text-xs text-neutral-400 mt-0.5">
-                    {st.channelName} · {st.category} · {formatRelativeTime(st.startedAt)}
+                  <p className="text-xs text-neutral-400 mt-0.5 flex items-center gap-1 flex-wrap">
+                    <span>{st.channelName}</span>
+                    <VerifiedBadge verified={st.channelVerified} size="xs" />
+                    <span>· {st.category} · {formatRelativeTime(st.startedAt)}</span>
                   </p>
                 </div>
               </div>

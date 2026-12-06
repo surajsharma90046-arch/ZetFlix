@@ -7,35 +7,63 @@ import type {
   LiveStreamItem,
   PostItem,
   SearchResults,
+  PaymentConfig,
+  MembershipRequest,
+  NotificationItem,
   UserSettings,
   VideoItem,
 } from '../types';
 
-const TOKEN_STORAGE_KEY = 'zflex_auth_token';
+const TOKEN_STORAGE_KEY = 'zetflix_session_token';
 
-export function getStoredToken(): string | null {
+let inMemoryToken: string | null = (() => {
   try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
+    return typeof window !== 'undefined' ? window.localStorage.getItem(TOKEN_STORAGE_KEY) : null;
   } catch {
     return null;
   }
+})();
+
+export function getStoredToken(): string | null {
+  if (inMemoryToken) return inMemoryToken;
+  try {
+    const fromStorage = typeof window !== 'undefined' ? window.localStorage.getItem(TOKEN_STORAGE_KEY) : null;
+    if (fromStorage) {
+      inMemoryToken = fromStorage;
+      return fromStorage;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return null;
 }
 
 export function setStoredToken(token: string | null): void {
+  inMemoryToken = token;
   try {
-    if (token) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    if (typeof window !== 'undefined') {
+      if (token) window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      else window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
-    // Ignore storage quota errors
+    // Ignore storage write error
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(options.headers);
+  headers.set('X-Requested-With', 'ZetFlix');
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -43,16 +71,21 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
+  const res = await fetch(url, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data.code);
   }
   return data as T;
 }
 
 export const api = {
-  getMe: () => request<{ user: AuthUser | null; demoAccounts: ChannelProfile[] }>('/api/auth/me'),
+  getMe: () =>
+    request<{ user: AuthUser | null; sessionToken: string | null }>('/api/auth/me'),
 
   continueWithEmail: (payload: { email: string; password: string }) =>
     request<{ token: string; user: AuthUser; isNewAccount: boolean }>('/api/auth/continue', {
@@ -60,23 +93,50 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  firebaseSignIn: (idToken: string) =>
-    request<{ token: string; user: AuthUser; isNewAccount: boolean }>('/api/auth/firebase', {
-      method: 'POST',
-      body: JSON.stringify({ idToken }),
-    }),
+  firebaseSignIn: (idToken: string, replaceExisting = false) =>
+    request<{ token: string; user: AuthUser; isNewAccount: boolean; replacedPrevious?: boolean }>(
+      '/api/auth/firebase',
+      {
+        method: 'POST',
+        body: JSON.stringify({ idToken, replaceExisting }),
+      }
+    ),
 
-  register: (payload: { email: string; password: string }) =>
-    request<{ token: string; user: AuthUser }>('/api/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  register: (payload: { email: string; password: string; existingPassword?: string }) =>
+    request<{ token: string; user: AuthUser; isNewAccount?: boolean; replacedPrevious?: boolean }>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
-  login: (payload: { identifier?: string; password?: string; demoUserId?: string }) =>
+  login: (payload: { identifier: string; password: string }) =>
     request<{ token: string; user: AuthUser }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getMyAccounts: () =>
+    request<{ accounts: ChannelProfile[] }>('/api/auth/my-accounts'),
+
+  createSubAccount: (payload: { name: string; handle?: string; avatarUrl?: string }) =>
+    request<{ token: string; user: AuthUser; accounts: ChannelProfile[] }>(
+      '/api/auth/create-subaccount',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  switchMyAccount: (accountId: string) =>
+    request<{ token: string; user: AuthUser; accounts: ChannelProfile[] }>(
+      '/api/auth/switch-my-account',
+      {
+        method: 'POST',
+        body: JSON.stringify({ accountId }),
+      }
+    ),
 
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
@@ -95,6 +155,28 @@ export const api = {
   updateSettings: (payload: Partial<UserSettings>) =>
     request<{ user: AuthUser }>('/api/account/settings', {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  checkoutMembership: (payload: {
+    plan: 'individual' | 'family' | 'student';
+    billingMode: 'one_time' | 'autopay';
+    durationDays?: number;
+    upiRef?: string;
+  }) =>
+    request<{ user: AuthUser; payoutPhone: string }>('/api/account/membership/checkout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  requestRenewalNotice: () =>
+    request<{ user: AuthUser }>('/api/account/membership/request-renewal-notice', {
+      method: 'POST',
+    }),
+
+  respondRenewal: (payload: { approve: boolean; upiRef?: string }) =>
+    request<{ approved: boolean; user: AuthUser }>('/api/account/membership/respond-renewal', {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 
@@ -128,7 +210,9 @@ export const api = {
       }
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/upload');
+      xhr.withCredentials = true;
       xhr.timeout = 10 * 60 * 1000;
+      xhr.setRequestHeader('X-Requested-With', 'ZetFlix');
       if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
 
       const handleAbortSignal = () => {
@@ -360,4 +444,50 @@ export const api = {
 
   search: (query: string) =>
     request<SearchResults>(`/api/search?q=${encodeURIComponent(query)}`),
+
+  getPaymentConfig: () =>
+    request<{ config: PaymentConfig }>('/api/payment-config'),
+
+  updatePaymentConfig: (payload: Partial<PaymentConfig>) =>
+    request<{ config: PaymentConfig }>('/api/payment-config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  submitMembershipPayment: (payload: {
+    plan: 'individual' | 'family' | 'student';
+    billingMode?: 'one_time' | 'autopay';
+    durationDays?: number;
+    upiRef?: string;
+    screenshotUrl: string;
+  }) =>
+    request<{ ok: boolean; request: MembershipRequest }>('/api/membership/submit-payment', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getAdminMembershipRequests: () =>
+    request<{ requests: MembershipRequest[] }>('/api/admin/membership-requests'),
+
+  reviewMembershipRequest: (id: string, action: 'approve' | 'reject', adminNotes?: string) =>
+    request<{ ok: boolean; request: MembershipRequest }>(`/api/admin/membership-requests/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ action, adminNotes }),
+    }),
+
+  checkNameUniqueness: (name: string, forNew = false) =>
+    request<{ name: string; available: boolean; error: string | null }>(
+      `/api/account/check-name?name=${encodeURIComponent(name)}${forNew ? '&forNew=1' : ''}`
+    ),
+
+  getHolderSuggestions: (name: string) =>
+    request<{ suggestions: string[] }>(
+      `/api/account/holder-suggestions?name=${encodeURIComponent(name)}`
+    ),
+
+  getNotifications: () =>
+    request<{ notifications: NotificationItem[] }>('/api/notifications'),
+
+  markNotificationRead: (id: string) =>
+    request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),
 };

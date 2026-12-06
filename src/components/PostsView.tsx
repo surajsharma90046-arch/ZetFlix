@@ -11,6 +11,7 @@ import type { CommentItem, PostItem, VideoItem } from '../types';
 import { api } from '../lib/api';
 import { formatRelativeTime, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface PostsViewProps {
   posts: PostItem[];
@@ -181,11 +182,12 @@ export function PostsView({
                     className="w-10 h-10 rounded-full object-cover shrink-0"
                   />
                   <div>
-                    <div className="text-sm font-bold text-white hover:underline">
-                      {post.channelName}
+                    <div className="text-sm font-bold text-white hover:underline flex items-center gap-1.5">
+                      <span>{post.channelName}</span>
+                      <VerifiedBadge verified={post.channelVerified} size="sm" />
                     </div>
                     <div className="text-xs text-neutral-400">
-                      @{post.channelHandle} · {post.postType.toUpperCase()} ·{' '}
+                      @{post.channelHandle.replace(/@+/g, '')} · {post.postType.toUpperCase()} ·{' '}
                       {formatRelativeTime(post.createdAt)}
                     </div>
                   </div>
@@ -351,8 +353,10 @@ export function PostsView({
                           className="w-7 h-7 rounded-full object-cover shrink-0"
                         />
                         <div>
-                          <div className="text-xs font-semibold text-neutral-300">
-                            @{c.userHandle} · {formatRelativeTime(c.createdAt)}
+                          <div className="text-xs font-semibold text-neutral-300 flex items-center gap-1">
+                            <span>@{c.userHandle.replace(/@+/g, '')}</span>
+                            <VerifiedBadge verified={c.userVerified} size="xs" />
+                            <span>· {formatRelativeTime(c.createdAt)}</span>
                           </div>
                           <p className="text-xs text-white mt-0.5">{c.text}</p>
                         </div>

@@ -25,6 +25,10 @@ import { ChannelProfileView } from './components/ChannelProfileView';
 import { AccountSettingsView, AccountView } from './components/AccountAndSettingsView';
 import { AccountPanelsModal, type AccountPanelType } from './components/AccountPanelsModal';
 import { AuthModal } from './components/AuthModal';
+import { SwitchAccountModal } from './components/SwitchAccountModal';
+import { PaymentModal } from './components/PaymentModal';
+import { detectHardwareMobileOrTablet } from './lib/deviceMedia';
+import { hasActiveSubscription } from './lib/subscription';
 import { useFirebase } from './contexts/FirebaseContext';
 
 const GUEST_SETTINGS_KEY = 'zetflix_guest_settings';
@@ -70,14 +74,26 @@ export default function App() {
   } = useFirebase();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [guestSettings, setGuestSettings] = useState<UserSettings>(loadGuestSettings);
-  const [demoAccounts, setDemoAccounts] = useState<ChannelProfile[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
   const [accountPanel, setAccountPanel] = useState<AccountPanelType>(null);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
 
   const [activeView, setActiveView] = useState<ActiveView>('home');
+  const [viewHistory, setViewHistory] = useState<
+    Array<{
+      view: ActiveView;
+      channelId: string;
+      searchQuery: string;
+      searchResults: SearchResults | null;
+    }>
+  >([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeCategory, setActiveCategory] = useState('All');
   const [detectedDeviceLabel, setDetectedDeviceLabel] = useState('Auto');
+  const [isHardwareMobileOrTablet, setIsHardwareMobileOrTablet] = useState<boolean>(() =>
+    detectHardwareMobileOrTablet()
+  );
 
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [shorts, setShorts] = useState<VideoItem[]>([]);
@@ -105,8 +121,13 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const [wsSocket, setWsSocket] = useState<WebSocket | null>(null);
+  const stepBackRef = useRef<() => void>(() => {});
+  const pushedDepthRef = useRef(0);
+  const suppressPopCountRef = useRef(0);
+  const loadSeqRef = useRef(0);
 
   const activeSettings = user ? user.settings : guestSettings;
+  const hasSubscription = hasActiveSubscription(activeSettings);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -115,6 +136,7 @@ export default function App() {
   }, []);
 
   const loadAllData = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const [meRes, vidsRes, shortsRes, chRes, postsRes, streamsRes] = await Promise.all([
         api.getMe(),
@@ -124,8 +146,13 @@ export default function App() {
         api.getPosts(),
         api.getStreams(),
       ]);
+      if (seq !== loadSeqRef.current) return;
       setUser(meRes.user);
-      setDemoAccounts(meRes.demoAccounts);
+      if (meRes.sessionToken) {
+        setStoredToken(meRes.sessionToken);
+      } else if (!meRes.user) {
+        setStoredToken(null);
+      }
       setVideos(vidsRes.videos);
       setShorts(shortsRes.videos);
       setChannels(chRes.channels);
@@ -136,6 +163,28 @@ export default function App() {
         api
           .getVideos({ channelId: meRes.user.id, includePrivate: true })
           .then((r) => setMyUploads(r.videos))
+          .catch(() => {});
+        api
+          .getNotifications()
+          .then((nr) => {
+            if (Array.isArray(nr.notifications) && nr.notifications.length > 0) {
+              setNotifications((prev) => {
+                const existingIds = new Set(prev.map((p) => p.id));
+                const mapped: NotificationItem[] = nr.notifications
+                  .filter((sn: any) => !existingIds.has(sn.id))
+                  .map((sn: any) => ({
+                    id: sn.id,
+                    kind: 'system' as const,
+                    title: sn.title,
+                    subtitle: sn.message,
+                    createdAt: sn.createdAt,
+                    read: Boolean(sn.read),
+                    targetVideoId: sn.targetVideoId,
+                  }));
+                return [...mapped, ...prev].slice(0, 40);
+              });
+            }
+          })
           .catch(() => {});
       } else {
         setMyUploads([]);
@@ -255,6 +304,7 @@ export default function App() {
       else document.body.classList.add('device-desktop');
 
       setDetectedDeviceLabel(pref === 'auto' ? label : `${label} Mode`);
+      setIsHardwareMobileOrTablet(detectHardwareMobileOrTablet());
     };
 
     applyOS();
@@ -284,19 +334,23 @@ export default function App() {
     }
   };
 
+  const handleSelectDeviceMode = (mode: UserSettings['interfaceMode']) => {
+    const names: Record<UserSettings['interfaceMode'], string> = {
+      auto: 'Mobile / Tablet Auto Mode',
+      android: 'Android Mobile Mode',
+      ios: 'iPhone / iPad Mode',
+      tablet: 'Tablet Mode',
+      desktop: 'Desktop Mode',
+    };
+    handleUpdateSettings({ interfaceMode: mode });
+    showToast(`Switched to ${names[mode]}`);
+  };
+
   const handleCycleDeviceMode = () => {
     const order: UserSettings['interfaceMode'][] = ['auto', 'android', 'ios', 'tablet', 'desktop'];
     const current = activeSettings.interfaceMode;
     const next = order[(order.indexOf(current) + 1) % order.length];
-    const names: Record<UserSettings['interfaceMode'], string> = {
-      auto: 'Auto Device Detection',
-      android: 'Android Layout',
-      ios: 'iPhone / iPad (iOS Glass)',
-      tablet: 'Tablet Layout',
-      desktop: 'Windows / MacBook Desktop',
-    };
-    handleUpdateSettings({ interfaceMode: next });
-    showToast(`Switched to ${names[next]}`);
+    handleSelectDeviceMode(next);
   };
 
   // Persistent WebSocket connection for real-time updates
@@ -415,6 +469,49 @@ export default function App() {
             setStreams((prev) =>
               prev.map((s) => (s.id === streamId ? { ...s, isLive: false } : s))
             );
+          } else if (msg.event === 'video:copyright_updated') {
+            const { videoId, copyrightStatus, copyrightDetails } = msg.payload;
+            const patchVideo = (v: VideoItem) =>
+              v.id === videoId ? { ...v, copyrightStatus, copyrightDetails } : v;
+            setVideos((prev) => prev.map(patchVideo));
+            setShorts((prev) => prev.map(patchVideo));
+            setMyUploads((prev) => prev.map(patchVideo));
+            setWatchingVideo((prev) => (prev && prev.id === videoId ? patchVideo(prev) : prev));
+            if (copyrightStatus === 'copyrighted') {
+              showToast('Copyright Alert (~10s check): >50% match detected. Monetization disabled.');
+              setNotifications((prev) => [
+                {
+                  id: `notif_cr_${videoId}_${Date.now()}`,
+                  kind: 'system' as const,
+                  title: 'Copyright Claim Detected (~10s Check)',
+                  subtitle: `Match ${copyrightDetails?.overallMatchPercent ?? '>50'}% exceeded 50% limit. Monetization disabled.`,
+                  createdAt: new Date().toISOString(),
+                  read: false,
+                  targetVideoId: videoId,
+                },
+                ...prev,
+              ].slice(0, 40));
+            }
+          } else if (msg.event === 'membership:reviewed') {
+            void loadAllData();
+            if (msg.payload?.status === 'approved') {
+              showToast('Membership approved! Blue Tick badge & all plans unlocked.');
+            }
+          } else if (msg.event === 'notification:new' && msg.payload) {
+            const sn = msg.payload;
+            const newNotif: NotificationItem = {
+              id: sn.id,
+              kind: 'system',
+              title: sn.title,
+              subtitle: sn.message,
+              createdAt: sn.createdAt || new Date().toISOString(),
+              read: Boolean(sn.read),
+              targetVideoId: sn.targetVideoId,
+            };
+            setNotifications((prev) =>
+              prev.some((n) => n.id === newNotif.id) ? prev : [newNotif, ...prev].slice(0, 40)
+            );
+            showToast(sn.title);
           }
         } catch {
           // Ignore malformed WS events
@@ -442,16 +539,178 @@ export default function App() {
     }
   }, [user?.id, wsSocket]);
 
+  const pushHistoryMarker = () => {
+    try {
+      window.history.pushState({ zfLayer: true }, '', window.location.href);
+    } catch {
+      // Ignore history restriction
+    }
+  };
+
   const handleNavigate = (view: ActiveView) => {
+    if (view !== activeView) {
+      setViewHistory((prev) => [
+        ...prev.slice(-19),
+        { view: activeView, channelId: activeChannelId, searchQuery, searchResults },
+      ]);
+    }
     setWatchingVideo(null);
     if (view !== 'live') setActiveLiveStream(null);
     setActiveView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenPanel = (panel: AccountPanelType) => {
+    if (panel === 'memberships') {
+      setPaymentModalOpen(true);
+      return;
+    }
+    setAccountPanel(panel);
+  };
+
+  const handleStepBack = () => {
+    if (paymentModalOpen) {
+      setPaymentModalOpen(false);
+      return;
+    }
+    if (switchAccountOpen) {
+      setSwitchAccountOpen(false);
+      return;
+    }
+    if (authModalOpen) {
+      setAuthModalOpen(false);
+      return;
+    }
+    if (accountPanel) {
+      setAccountPanel(null);
+      return;
+    }
+    if (createOpen) {
+      setCreateOpen(false);
+      setCreateDraft(null);
+      return;
+    }
+    if (watchingVideo) {
+      setWatchingVideo(null);
+      return;
+    }
+    if (activeView === 'live' && activeLiveStream) {
+      setActiveLiveStream(null);
+      return;
+    }
+    if (viewHistory.length > 0) {
+      const prevEntry = viewHistory[viewHistory.length - 1];
+      setViewHistory((prev) => prev.slice(0, -1));
+      setActiveChannelId(prevEntry.channelId);
+      setSearchQuery(prevEntry.searchQuery);
+      setSearchResults(prevEntry.searchResults);
+      setActiveView(prevEntry.view);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (activeView !== 'home') {
+      setActiveChannelId('');
+      setActiveView('home');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleAllBack = () => {
+    setPaymentModalOpen(false);
+    setSwitchAccountOpen(false);
+    setAuthModalOpen(false);
+    setAccountPanel(null);
+    setCreateOpen(false);
+    setCreateDraft(null);
+    setWatchingVideo(null);
+    setActiveLiveStream(null);
+    setViewHistory([]);
+    setActiveChannelId('');
+    setActiveView('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  stepBackRef.current = handleStepBack;
+
+  // Compute active navigation depth so Mobile & Tablet device Back button ALWAYS steps 1 layer back
+  const appLayerDepth =
+    viewHistory.length +
+    (activeView !== 'home' && viewHistory.length === 0 ? 1 : 0) +
+    (watchingVideo ? 1 : 0) +
+    (activeView === 'live' && activeLiveStream ? 1 : 0) +
+    (createOpen ? 1 : 0) +
+    (accountPanel ? 1 : 0) +
+    (authModalOpen && !user ? 1 : 0) +
+    (switchAccountOpen && Boolean(user) ? 1 : 0) +
+    (paymentModalOpen ? 1 : 0);
+
+  useEffect(() => {
+    if (appLayerDepth > pushedDepthRef.current) {
+      const delta = appLayerDepth - pushedDepthRef.current;
+      for (let i = 0; i < delta; i += 1) {
+        pushHistoryMarker();
+      }
+      pushedDepthRef.current = appLayerDepth;
+    } else if (appLayerDepth < pushedDepthRef.current) {
+      const diff = pushedDepthRef.current - appLayerDepth;
+      pushedDepthRef.current = appLayerDepth;
+      suppressPopCountRef.current += diff;
+      try {
+        window.history.go(-diff);
+      } catch {
+        suppressPopCountRef.current = 0;
+      }
+    }
+  }, [appLayerDepth]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (suppressPopCountRef.current > 0) {
+        suppressPopCountRef.current -= 1;
+        return;
+      }
+      pushedDepthRef.current = Math.max(0, pushedDepthRef.current - 1);
+      stepBackRef.current();
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Keep document.title synchronized so Mobile & Tablet system View (Recents/Overview) shows the current screen
+  useEffect(() => {
+    if (watchingVideo) {
+      document.title = `${watchingVideo.title} — ZetFlix`;
+    } else if (activeView === 'channel' && activeChannelId) {
+      const ch = channels.find((c) => c.id === activeChannelId);
+      document.title = ch ? `${ch.name} (@${ch.handle}) — ZetFlix` : 'Channel — ZetFlix';
+    } else if (activeView === 'shorts') {
+      document.title = 'Shorts — ZetFlix';
+    } else if (activeView === 'live') {
+      document.title = activeLiveStream ? `${activeLiveStream.title} (Live) — ZetFlix` : 'Live — ZetFlix';
+    } else if (activeView === 'search' && searchQuery.trim()) {
+      document.title = `${searchQuery.trim()} — ZetFlix Search`;
+    } else if (activeView === 'settings') {
+      document.title = 'Settings — ZetFlix';
+    } else if (activeView === 'subscriptions') {
+      document.title = 'Subscriptions — ZetFlix';
+    } else if (activeView === 'account') {
+      document.title = user ? `${user.name} — ZetFlix` : 'Account — ZetFlix';
+    } else {
+      document.title = 'ZetFlix — Adaptive Desktop, Android, iOS & Tablet Streaming';
+    }
+  }, [watchingVideo, activeView, activeChannelId, activeLiveStream, searchQuery, channels, user]);
+
+  const openAuthIfAllowed = () => {
+    if (user) {
+      setSwitchAccountOpen(true);
+      return;
+    }
+    setAuthModalOpen(true);
+  };
+
   const handleOpenCreate = (tab: 'video' | 'short' | 'live' | 'post', draft: CreateStudioDraft | null = null) => {
     if (!user) {
-      setAuthModalOpen(true);
+      openAuthIfAllowed();
       showToast('Login with Gmail & password to create content');
       return;
     }
@@ -665,6 +924,12 @@ export default function App() {
   };
 
   const handleExecuteSearch = async (query: string) => {
+    if (activeView !== 'search') {
+      setViewHistory((prev) => [
+        ...prev.slice(-19),
+        { view: activeView, channelId: activeChannelId, searchQuery, searchResults },
+      ]);
+    }
     setWatchingVideo(null);
     setActiveView('search');
     setSearchLoading(true);
@@ -679,6 +944,12 @@ export default function App() {
   };
 
   const handleOpenChannel = (channelId: string) => {
+    if (activeView !== 'channel' || activeChannelId !== channelId) {
+      setViewHistory((prev) => [
+        ...prev.slice(-19),
+        { view: activeView, channelId: activeChannelId, searchQuery, searchResults },
+      ]);
+    }
     setWatchingVideo(null);
     setActiveChannelId(channelId);
     setActiveView('channel');
@@ -700,8 +971,29 @@ export default function App() {
       : [...videos, ...shorts].filter((v) => v.channelId === user.id)
     : [];
 
+  const displayNotifications: NotificationItem[] =
+    user?.settings?.membershipAutoPayPendingApproval
+      ? [
+          {
+            id: 'notif_autopay_renewal',
+            kind: 'system',
+            title: 'Auto-Pay Renewal Confirmation Required',
+            subtitle: 'Tap to confirm Yes / No before payment is processed',
+            avatarUrl: user.avatarUrl,
+            createdAt: new Date().toISOString(),
+            read: false,
+            targetPanel: 'memberships',
+          },
+          ...notifications.filter((n) => n.id !== 'notif_autopay_renewal'),
+        ]
+      : notifications;
+
   const handleSelectNotification = (item: NotificationItem) => {
     setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, read: true } : n)));
+    if (item.targetPanel === 'memberships') {
+      setAccountPanel('memberships');
+      return;
+    }
     if (item.targetVideoId) {
       const targetShortIdx = shorts.findIndex((s) => s.id === item.targetVideoId);
       if (targetShortIdx >= 0) {
@@ -731,6 +1023,8 @@ export default function App() {
 
   const isForcedMobile =
     activeSettings.interfaceMode === 'android' || activeSettings.interfaceMode === 'ios';
+  const isMobileOrTablet =
+    isForcedMobile || activeSettings.interfaceMode === 'tablet' || isHardwareMobileOrTablet;
 
   // Adaptive container preview width when testing Mobile / Tablet on Desktop
   const previewFrameClass = isForcedMobile
@@ -747,15 +1041,17 @@ export default function App() {
         searchQuery={searchQuery}
         deviceMode={activeSettings.interfaceMode}
         detectedLabel={detectedDeviceLabel}
-        notifications={notifications}
+        notifications={displayNotifications}
         onCycleDeviceMode={handleCycleDeviceMode}
         onSearchChange={setSearchQuery}
         onExecuteSearch={handleExecuteSearch}
         onNavigate={handleNavigate}
-        onOpenPanel={setAccountPanel}
+        onOpenPanel={handleOpenPanel}
         onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
         onOpenCreate={handleOpenCreate}
-        onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenAuth={openAuthIfAllowed}
+        onOpenSwitchAccount={() => setSwitchAccountOpen(true)}
+        onOpenPaymentModal={() => setPaymentModalOpen(true)}
         onLogout={handleLogout}
         onSelectNotification={handleSelectNotification}
         onMarkAllNotificationsRead={() =>
@@ -791,6 +1087,7 @@ export default function App() {
               posts={posts}
               activeCategory={activeCategory}
               deviceMode={activeSettings.interfaceMode}
+              hasSubscription={hasSubscription}
               onSelectCategory={setActiveCategory}
               onWatchVideo={handleWatchVideo}
               onWatchShort={(idx, mode) => {
@@ -804,6 +1101,7 @@ export default function App() {
               }}
               onOpenChannel={handleOpenChannel}
               onOpenPosts={() => handleNavigate('posts')}
+              onOpenMemberships={() => setPaymentModalOpen(true)}
             />
           )}
 
@@ -813,6 +1111,7 @@ export default function App() {
               activeStream={activeLiveStream}
               currentUser={user}
               wsSocket={wsSocket}
+              hideBackButton={isMobileOrTablet}
               onSelectStream={setActiveLiveStream}
               onStartNewLive={() => handleOpenCreate('live')}
               onStreamEnded={(streamId, vod) => {
@@ -897,8 +1196,10 @@ export default function App() {
             <ChannelProfileView
               channelId={activeChannelId}
               currentUserId={user?.id ?? null}
+              deviceMode={activeSettings.interfaceMode}
+              hideBackButton={isMobileOrTablet}
               refreshKey={channelRefreshKey}
-              onBack={() => handleNavigate('home')}
+              onBack={handleStepBack}
               onWatchVideo={handleWatchVideo}
               onWatchShort={(s) => {
                 const idx = shorts.findIndex((item) => item.id === s.id);
@@ -912,7 +1213,8 @@ export default function App() {
               }}
               onToggleSubscribe={handleToggleSubscribe}
               onOpenSettings={() => handleNavigate('settings')}
-              onOpenCreate={() => handleOpenCreate('video')}
+              onOpenCreate={(tab) => handleOpenCreate(tab || 'video')}
+              onOpenPaymentModal={() => setPaymentModalOpen(true)}
               onUserUpdated={(updated) => {
                 setUser(updated);
                 loadAllData();
@@ -930,9 +1232,12 @@ export default function App() {
               <ChannelProfileView
                 channelId={user.id}
                 currentUserId={user.id}
+                currentUserEmail={user.email}
+                deviceMode={activeSettings.interfaceMode}
                 hideBackButton
+                showAccountActions
                 refreshKey={channelRefreshKey}
-                onBack={() => handleNavigate('home')}
+                onBack={handleStepBack}
                 onWatchVideo={handleWatchVideo}
                 onWatchShort={(s) => {
                   const idx = shorts.findIndex((item) => item.id === s.id);
@@ -946,7 +1251,10 @@ export default function App() {
                 }}
                 onToggleSubscribe={handleToggleSubscribe}
                 onOpenSettings={() => handleNavigate('settings')}
-                onOpenCreate={() => handleOpenCreate('video')}
+                onOpenCreate={(tab) => handleOpenCreate(tab || 'video')}
+                onOpenSwitchAccount={() => setSwitchAccountOpen(true)}
+                onOpenPaymentModal={() => setPaymentModalOpen(true)}
+                onLogout={handleLogout}
                 onUserUpdated={(updated) => {
                   setUser(updated);
                   loadAllData();
@@ -964,9 +1272,9 @@ export default function App() {
                 myVideos={[]}
                 onOpenAuth={() => setAuthModalOpen(true)}
                 onLogout={handleLogout}
-                onOpenCreate={() => handleOpenCreate('video')}
+                onOpenCreate={(tab) => handleOpenCreate(tab || 'video')}
                 onOpenSettings={() => handleNavigate('settings')}
-                onOpenPanel={setAccountPanel}
+                onOpenPanel={handleOpenPanel}
                 onOpenChannel={handleOpenChannel}
                 onWatchVideo={handleWatchVideo}
                 onWatchShort={(s) => {
@@ -989,8 +1297,10 @@ export default function App() {
               activeSettings={activeSettings}
               onUpdateSettings={handleUpdateSettings}
               onOpenAuth={() => setAuthModalOpen(true)}
+              onOpenSwitchAccount={() => setSwitchAccountOpen(true)}
               onLogout={handleLogout}
-              onOpenPanel={setAccountPanel}
+              onOpenPanel={handleOpenPanel}
+              onOpenPaymentModal={() => setPaymentModalOpen(true)}
               onUserUpdated={(updated) => {
                 setUser(updated);
                 loadAllData();
@@ -1015,12 +1325,13 @@ export default function App() {
           initialMode={shortsOpenMode}
           defaultMuted={activeSettings.shortsMuted}
           isMobileLayout={isForcedMobile}
+          hideBackButton={isMobileOrTablet}
           quality={activeSettings.defaultQuality}
-          hasSubscription={activeSettings.membershipPlan !== 'none'}
+          hasSubscription={hasSubscription}
           currentUserId={user?.id ?? null}
-          onClose={() => handleNavigate('home')}
+          onClose={handleStepBack}
           onUpdateSettings={handleUpdateSettings}
-          onRequireSubscription={() => setAccountPanel('memberships')}
+          onRequireSubscription={() => setPaymentModalOpen(true)}
           onToggleLike={handleToggleLike}
           onToggleSave={handleToggleSave}
           onRemixShort={handleRemixShort}
@@ -1038,8 +1349,9 @@ export default function App() {
         upNext={videos.filter((v) => v.id !== watchingVideo?.id).slice(0, 8)}
         currentUser={user}
         activeSettings={activeSettings}
+        hideBackButton={isMobileOrTablet}
         onUpdateSettings={handleUpdateSettings}
-        onRequireSubscription={() => setAccountPanel('memberships')}
+        onRequireSubscription={() => setPaymentModalOpen(true)}
         onClose={() => setWatchingVideo(null)}
         onSelectVideo={handleWatchVideo}
         onToggleLike={handleToggleLike}
@@ -1089,13 +1401,28 @@ export default function App() {
       />
 
       <AuthModal
-        open={authModalOpen}
-        demoAccounts={demoAccounts}
+        open={authModalOpen && !user}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={async (authenticatedUser) => {
           setUser(authenticatedUser);
           await loadAllData();
         }}
+        onToast={showToast}
+      />
+
+      <SwitchAccountModal
+        open={switchAccountOpen && Boolean(user)}
+        user={user}
+        onClose={() => setSwitchAccountOpen(false)}
+        onSwitched={async (switchedUser) => {
+          if (activeView === 'channel') {
+            setActiveChannelId(switchedUser.id);
+          }
+          setUser(switchedUser);
+          setChannelRefreshKey((k) => k + 1);
+          await loadAllData();
+        }}
+        onLogout={handleLogout}
         onToast={showToast}
       />
 
@@ -1105,12 +1432,30 @@ export default function App() {
         activeSettings={activeSettings}
         onClose={() => setAccountPanel(null)}
         onUpdateSettings={handleUpdateSettings}
+        onUserUpdated={(updatedUser) => {
+          setUser(updatedUser);
+          setChannelRefreshKey((k) => k + 1);
+          loadAllData();
+        }}
         onOpenAuth={() => setAuthModalOpen(true)}
         onToast={showToast}
       />
 
+      <PaymentModal
+        open={paymentModalOpen}
+        currentUser={user}
+        onClose={() => setPaymentModalOpen(false)}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onPaymentSubmitted={() => {
+          loadAllData();
+        }}
+        onToast={showToast}
+      />
+
       {toastMessage && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-white text-black text-xs font-semibold shadow-2xl whitespace-nowrap">
+        <div
+          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-[75] px-4 py-2.5 rounded-full bg-white text-black text-xs font-semibold shadow-2xl whitespace-nowrap`}
+        >
           {toastMessage}
         </div>
       )}

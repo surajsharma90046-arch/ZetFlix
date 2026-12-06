@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowLeftRight,
   Camera,
   ChevronRight,
   Clock,
@@ -11,7 +13,9 @@ import {
   Play,
   Plus,
   Settings,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   User,
   Users,
@@ -21,16 +25,28 @@ import {
 import type { AuthUser, HistoryItem, UserSettings, VideoItem } from '../types';
 import type { AccountPanelType } from './AccountPanelsModal';
 import { api } from '../lib/api';
+import { getDeviceMediaInfo, openDeviceImagePicker } from '../lib/deviceMedia';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
+import { VerifiedBadge } from './VerifiedBadge';
+import { BannerAdjustModal } from './BannerAdjustModal';
+import { getSubscriptionRemainingDays, hasActiveSubscription } from '../lib/subscription';
+import {
+  countBioWords,
+  MAX_BIO_WORDS,
+  sanitizeHolderHandle,
+  slugifyHandleFromName,
+  useProfileNameValidation,
+} from '../lib/profileValidation';
 
 interface AccountViewProps {
   user: AuthUser | null;
   activeSettings: UserSettings;
   myVideos: VideoItem[];
   onOpenAuth: () => void;
+  onOpenSwitchAccount?: () => void;
   onLogout: () => void;
-  onOpenCreate: () => void;
+  onOpenCreate: (tab?: 'video' | 'short' | 'live' | 'post') => void;
   onOpenSettings: () => void;
   onOpenPanel: (panel: AccountPanelType) => void;
   onOpenChannel: (channelId: string) => void;
@@ -45,6 +61,7 @@ export function AccountView({
   activeSettings,
   myVideos,
   onOpenAuth,
+  onOpenSwitchAccount,
   onLogout,
   onOpenCreate,
   onOpenSettings,
@@ -58,8 +75,15 @@ export function AccountView({
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [uploadsTab, setUploadsTab] = useState<'shorts' | 'videos'>('shorts');
   const [editingProfile, setEditingProfile] = useState(false);
-  const [name, setName] = useState(user?.name ?? '');
-  const [handle, setHandle] = useState(user?.handle ?? '');
+  const {
+    name,
+    setName,
+    nameError,
+    isUniqueNameEntered,
+    suggestions: holderSuggestions,
+  } = useProfileNameValidation(user?.name ?? '', user?.id);
+  const [handle, setHandle] = useState(sanitizeHolderHandle(user?.handle ?? ''));
+  const [handleManuallyEdited, setHandleManuallyEdited] = useState(false);
   const [bio, setBio] = useState(user?.bio ?? '');
   const [saving, setSaving] = useState(false);
 
@@ -68,14 +92,14 @@ export function AccountView({
       setHistory([]);
       return;
     }
-    setName(user.name);
-    setHandle(user.handle);
+    setHandle(sanitizeHolderHandle(user.handle) || user.handle.replace(/@+/g, ''));
     setBio(user.bio);
+    setHandleManuallyEdited(false);
     api
       .getHistory()
       .then((res) => setHistory(res.history))
       .catch(() => setHistory([]));
-  }, [user?.id, user?.name, user?.handle, user?.bio]);
+  }, [user?.id, user?.handle, user?.bio]);
 
   if (!user) {
     return (
@@ -109,6 +133,10 @@ export function AccountView({
 
   const handleSaveQuickProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (nameError) {
+      onToast('Please enter a unique Profile Name before saving');
+      return;
+    }
     setSaving(true);
     try {
       const res = await api.updateProfile({ name, handle, bio });
@@ -159,19 +187,22 @@ export function AccountView({
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-extrabold text-white truncate">
-                {user.name}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-xl sm:text-2xl font-extrabold text-white truncate">
+                  {user.name}
+                </h1>
+                <VerifiedBadge verified={user.isVerified} size="md" showLabel />
+              </div>
               <p className="text-xs sm:text-sm text-neutral-400 mt-1 tabular-nums">
-                @{user.handle} · {formatSubscribers(user.subscriberCount)} · {myVideos.length} uploads
+                @{sanitizeHolderHandle(user.handle) || user.handle.replace(/@+/g, '')} · {formatSubscribers(user.subscriberCount)} · {myVideos.length} uploads
               </p>
-              {user.bio && (
+              {user.bio ? (
                 <p className="text-xs text-neutral-300 mt-2 line-clamp-2 max-w-xl">{user.bio}</p>
-              )}
+              ) : null}
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0 sm:ml-auto">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0 sm:ml-auto">
             <button
               type="button"
               onClick={() => setEditingProfile((v) => !v)}
@@ -186,6 +217,17 @@ export function AccountView({
             >
               View Account
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                const studioUrl = `https://ai.studio/apps/a30e0ffa-2b2f-447a-a35c-2aeb65206cbc?email=${encodeURIComponent(user.email)}&name=${encodeURIComponent(user.name)}&channelId=${encodeURIComponent(user.id)}`;
+                window.open(studioUrl, '_blank');
+              }}
+              className="px-4 py-2 rounded-full bg-red-600 hover:bg-red-500 text-xs font-bold text-white whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer shadow-md shadow-red-600/30"
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span>ZetFlix Studio</span>
+            </button>
           </div>
         </div>
 
@@ -198,41 +240,104 @@ export function AccountView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-neutral-300 mb-1">
-                  Channel Name
+                  Profile Name <span className="text-red-400">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none focus:border-white/40"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setName(next);
+                    if (!handleManuallyEdited) {
+                      const derived = slugifyHandleFromName(next);
+                      if (derived) setHandle(derived);
+                    }
+                  }}
+                  className={`w-full px-3.5 py-2 rounded-lg border text-sm outline-none transition-colors ${
+                    nameError
+                      ? 'bg-[#0f0f0f] border-red-500 text-white focus:border-red-500'
+                      : isUniqueNameEntered
+                        ? 'bg-emerald-500/15 border-emerald-500 text-emerald-100 focus:border-emerald-400'
+                        : 'bg-[#0f0f0f] border-white/10 text-white focus:border-white/40'
+                  }`}
                 />
+                {nameError && (
+                  <div className="mt-1.5 flex items-center gap-1.5 text-xs text-red-400 font-bold bg-red-500/10 border border-red-500/40 px-3 py-1.5 rounded-lg">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-400" />
+                    <span>{nameError}</span>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-neutral-300 mb-1">
-                  Handle
+                  Holder Name <span className="text-red-400">*</span>
                 </label>
-                <div className="flex items-center bg-[#0f0f0f] border border-white/10 rounded-lg px-3.5">
-                  <span className="text-neutral-500 text-sm">@</span>
+                <div className="flex items-center bg-[#0f0f0f] border border-white/10 rounded-lg overflow-hidden focus-within:border-white/40">
+                  <span className="px-3 py-2 bg-[#1a1a1f] border-r border-white/10 text-neutral-300 text-sm font-mono select-none shrink-0">
+                    @
+                  </span>
                   <input
                     type="text"
                     required
-                    value={handle}
-                    onChange={(e) => setHandle(e.target.value.replace(/^@+/, ''))}
-                    className="flex-1 bg-transparent py-2 pl-1 text-sm text-white outline-none"
+                    value={handle.replace(/@+/g, '')}
+                    onChange={(e) => {
+                      setHandleManuallyEdited(true);
+                      setHandle(sanitizeHolderHandle(e.target.value));
+                    }}
+                    className="flex-1 bg-transparent py-2 px-2.5 text-sm text-white outline-none font-mono"
                   />
                 </div>
+                {holderSuggestions.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    <div className="text-[11px] font-semibold text-neutral-400 flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-sky-400" />
+                      <span>Holder Name suggestions (1-tap):</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {holderSuggestions.map((sug) => {
+                        const cleanSug = sanitizeHolderHandle(sug);
+                        if (!cleanSug) return null;
+                        return (
+                          <button
+                            key={cleanSug}
+                            type="button"
+                            onClick={() => {
+                              setHandleManuallyEdited(true);
+                              setHandle(cleanSug);
+                            }}
+                            className="px-2.5 py-0.5 rounded-full bg-[#202026] hover:bg-sky-500/20 hover:text-sky-300 border border-white/10 text-xs font-mono text-neutral-300 transition-colors cursor-pointer"
+                          >
+                            @{cleanSug}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
             <div>
-              <label className="block text-xs font-medium text-neutral-300 mb-1">
-                Channel Bio
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-neutral-300">
+                  Channel Bio
+                </label>
+                <span className="text-[11px] text-neutral-400 tabular-nums">
+                  {countBioWords(bio).toLocaleString()} / {MAX_BIO_WORDS.toLocaleString()} words
+                </span>
+              </div>
               <textarea
-                rows={2}
+                rows={3}
                 value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none resize-none"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (countBioWords(next) <= MAX_BIO_WORDS || next.length <= bio.length) {
+                    setBio(next);
+                  } else {
+                    onToast(`Bio limit is ${MAX_BIO_WORDS.toLocaleString()} words`);
+                  }
+                }}
+                className="w-full px-3.5 py-2 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none resize-y focus:border-white/40"
               />
             </div>
             <div className="flex justify-end gap-2">
@@ -245,10 +350,15 @@ export function AccountView({
               </button>
               <button
                 type="submit"
-                disabled={saving}
-                className="px-5 py-2 rounded-full bg-red-600 hover:bg-red-500 text-xs font-bold text-white cursor-pointer"
+                disabled={saving || Boolean(nameError)}
+                title={nameError ? 'Please enter a unique Profile Name before saving' : undefined}
+                className={`px-5 py-2 rounded-full disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold cursor-pointer shadow-lg transition-colors ${
+                  isUniqueNameEntered
+                    ? 'bg-red-600 hover:bg-red-500 text-white'
+                    : 'bg-white hover:bg-neutral-200 text-black'
+                }`}
               >
-                {saving ? 'Saving...' : 'Save Changes'}
+                {saving ? 'Publishing...' : 'Publish'}
               </button>
             </div>
           </form>
@@ -286,7 +396,7 @@ export function AccountView({
           </div>
           <button
             type="button"
-            onClick={onOpenCreate}
+            onClick={() => onOpenCreate(uploadsTab === 'shorts' ? 'short' : 'video')}
             className="px-3.5 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -296,123 +406,202 @@ export function AccountView({
 
         {uploadsTab === 'shorts' ? (
           myShorts.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-[#181818] border border-white/10 text-center space-y-2">
+            <div className="p-8 rounded-2xl bg-[#181818] border border-white/10 text-center space-y-2.5">
               <Film className="w-8 h-8 text-neutral-500 mx-auto" />
-              <p className="text-sm text-neutral-300">No Shorts uploaded on your account yet.</p>
+              <p className="text-sm font-semibold text-white">0 Shorts</p>
               <button
                 type="button"
-                onClick={onOpenCreate}
-                className="px-4 py-2 rounded-full bg-white text-black text-xs font-bold cursor-pointer"
+                onClick={() => onOpenCreate('short')}
+                className="px-4 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold cursor-pointer"
               >
-                Upload your first Short
+                New Shorts Uploaded
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
-              {myShorts.map((s) => {
-                const useVideoFrame = !s.thumbnailUrl || s.thumbnailUrl.startsWith('/api/artwork/');
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+                {myShorts.map((s) => {
+                  const useVideoFrame = !s.thumbnailUrl || s.thumbnailUrl.startsWith('/api/artwork/');
+                  return (
+                    <article
+                      key={s.id}
+                      onClick={() => onWatchShort(s)}
+                      className="group cursor-pointer flex flex-col gap-2"
+                    >
+                      <div className="relative aspect-[9/15] rounded-xl overflow-hidden bg-black border border-white/10">
+                        {useVideoFrame ? (
+                          <video
+                            src={`${s.videoUrl}#t=0.4`}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        ) : (
+                          <MediaImage
+                            src={s.thumbnailUrl}
+                            alt={s.title}
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          />
+                        )}
+                        {s.visibility !== 'published' && (
+                          <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 text-amber-300 text-[10px] font-bold uppercase">
+                            {s.visibility}
+                          </span>
+                        )}
+                        <div className="absolute inset-0 bg-black/15 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                          <span className="w-10 h-10 rounded-full bg-black/70 text-white flex items-center justify-center">
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          </span>
+                        </div>
+                        <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/90 via-black/45 to-transparent">
+                          <h3 className="text-xs font-semibold text-white line-clamp-2 leading-snug">
+                            {s.title}
+                          </h3>
+                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            <p className="text-[11px] text-neutral-300 tabular-nums">
+                              {formatViews(s.views)}
+                            </p>
+                            {s.copyrightStatus === 'copyrighted' ? (
+                              <span className="px-1.5 py-0.2 rounded bg-red-600/30 text-red-300 border border-red-500/40 text-[9px] font-bold">
+                                Copyrighted
+                              </span>
+                            ) : s.copyrightStatus === 'checking' ? (
+                              <span className="px-1.5 py-0.2 rounded bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[9px] font-bold animate-pulse">
+                                Checking (~10s)
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-bold">
+                                No Copyright · Monetized
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => onOpenCreate('short')}
+                  className="px-4 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Film className="w-3.5 h-3.5" />
+                  <span>New Shorts Uploaded</span>
+                </button>
+              </div>
+            </div>
+          )
+        ) : myLongVideos.length === 0 ? (
+          <div className="p-8 rounded-2xl bg-[#181818] border border-white/10 text-center space-y-2.5">
+            <Video className="w-8 h-8 text-neutral-500 mx-auto" />
+            <p className="text-sm font-semibold text-white">0 Videos</p>
+            <button
+              type="button"
+              onClick={() => onOpenCreate('video')}
+              className="px-4 py-2 rounded-full bg-white hover:bg-neutral-200 text-black text-xs font-bold cursor-pointer"
+            >
+              New Video Uploaded
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {myLongVideos.map((v) => {
+                const useVideoFrame = !v.thumbnailUrl || v.thumbnailUrl.startsWith('/api/artwork/');
                 return (
                   <article
-                    key={s.id}
-                    onClick={() => onWatchShort(s)}
+                    key={v.id}
+                    onClick={() => onWatchVideo(v)}
                     className="group cursor-pointer flex flex-col gap-2"
                   >
-                    <div className="relative aspect-[9/15] rounded-xl overflow-hidden bg-black border border-white/10">
+                    <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-white/10">
                       {useVideoFrame ? (
                         <video
-                          src={`${s.videoUrl}#t=0.4`}
+                          src={`${v.videoUrl}#t=0.5`}
                           muted
                           playsInline
                           preload="metadata"
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                         />
                       ) : (
                         <MediaImage
-                          src={s.thumbnailUrl}
-                          alt={s.title}
-                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                          src={v.thumbnailUrl}
+                          alt={v.title}
+                          className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
                         />
                       )}
-                      {s.visibility !== 'published' && (
-                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/80 text-amber-300 text-[10px] font-bold uppercase">
-                          {s.visibility}
+                      <span className="absolute bottom-2 right-2 bg-black/85 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded tabular-nums">
+                        {v.duration}
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-semibold text-white line-clamp-2">{v.title}</h3>
+                    <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                      <p className="text-xs text-neutral-400 tabular-nums">
+                        {formatViews(v.views)} · {formatRelativeTime(v.createdAt)}
+                      </p>
+                      {v.copyrightStatus === 'copyrighted' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600/20 border border-red-500/40 text-red-300 text-[10px] font-bold">
+                          <ShieldAlert className="w-3 h-3 text-red-400" />
+                          <span>Copyright Claim · No Monetization</span>
+                        </span>
+                      ) : v.copyrightStatus === 'checking' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold animate-pulse">
+                          <Clock className="w-3 h-3 text-amber-400" />
+                          <span>Checking Copyright (~10s)</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                          <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                          <span>No Copyright · Monetized</span>
                         </span>
                       )}
-                      <div className="absolute inset-0 bg-black/15 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <span className="w-10 h-10 rounded-full bg-black/70 text-white flex items-center justify-center">
-                          <Play className="w-4 h-4 fill-current ml-0.5" />
-                        </span>
-                      </div>
-                      <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/90 via-black/45 to-transparent">
-                        <h3 className="text-xs font-semibold text-white line-clamp-2 leading-snug">
-                          {s.title}
-                        </h3>
-                        <p className="text-[11px] text-neutral-300 mt-0.5 tabular-nums">
-                          {formatViews(s.views)}
-                        </p>
-                      </div>
                     </div>
                   </article>
                 );
               })}
             </div>
-          )
-        ) : myLongVideos.length === 0 ? (
-          <div className="p-8 rounded-2xl bg-[#181818] border border-white/10 text-center space-y-2">
-            <Video className="w-8 h-8 text-neutral-500 mx-auto" />
-            <p className="text-sm text-neutral-300">No long videos uploaded on your account yet.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {myLongVideos.map((v) => {
-              const useVideoFrame = !v.thumbnailUrl || v.thumbnailUrl.startsWith('/api/artwork/');
-              return (
-                <article
-                  key={v.id}
-                  onClick={() => onWatchVideo(v)}
-                  className="group cursor-pointer flex flex-col gap-2"
-                >
-                  <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-white/10">
-                    {useVideoFrame ? (
-                      <video
-                        src={`${v.videoUrl}#t=0.5`}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                      />
-                    ) : (
-                      <MediaImage
-                        src={v.thumbnailUrl}
-                        alt={v.title}
-                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                      />
-                    )}
-                    <span className="absolute bottom-2 right-2 bg-black/85 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded tabular-nums">
-                      {v.duration}
-                    </span>
-                  </div>
-                  <h3 className="text-sm font-semibold text-white line-clamp-2">{v.title}</h3>
-                  <p className="text-xs text-neutral-400 tabular-nums">
-                    {formatViews(v.views)} · {formatRelativeTime(v.createdAt)}
-                  </p>
-                </article>
-              );
-            })}
+            <div>
+              <button
+                type="button"
+                onClick={() => onOpenCreate('video')}
+                className="px-4 py-2 rounded-full bg-white hover:bg-neutral-200 text-black text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>New Video Uploaded</span>
+              </button>
+            </div>
           </div>
         )}
       </section>
 
-      {/* Profile Account Controls (Switch Account -> Family Center -> Your data -> Purchases -> Location -> Settings -> Logout) */}
+      {/* Profile Account Controls */}
       <section className="rounded-2xl bg-[#181818] border border-white/10 divide-y divide-white/10 overflow-hidden">
+        {onOpenSwitchAccount && (
+          <button
+            type="button"
+            onClick={onOpenSwitchAccount}
+            className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
+          >
+            <span className="flex items-center gap-3 text-sm font-semibold text-white">
+              <ArrowLeftRight className="w-4 h-4 text-sky-400" />
+              <span>Switch account</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-neutral-400" />
+          </button>
+        )}
         <button
           type="button"
-          onClick={onOpenAuth}
+          onClick={() => {
+            window.open('https://ai.studio/apps/a30e0ffa-2b2f-447a-a35c-2aeb65206cbc', '_blank');
+          }}
           className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
         >
-          <span className="flex items-center gap-3 text-sm font-medium text-white">
-            <Users className="w-4 h-4 text-neutral-300" />
-            <span>Switch account</span>
+          <span className="flex items-center gap-3 text-sm font-semibold text-white">
+            <Film className="w-4 h-4 text-rose-500" />
+            <span>ZetFlix Studio</span>
           </span>
           <ChevronRight className="w-4 h-4 text-neutral-400" />
         </button>
@@ -449,9 +638,9 @@ export function AccountView({
           </span>
           <span className="flex items-center gap-2 text-xs text-neutral-400">
             <span>
-              {activeSettings.membershipPlan === 'none'
+              {!hasActiveSubscription(activeSettings)
                 ? 'Free'
-                : `${activeSettings.membershipPlan.toUpperCase()} Plan`}
+                : `${activeSettings.membershipPlan.toUpperCase()} · ${getSubscriptionRemainingDays(activeSettings)}d left · Ad-Free`}
             </span>
             <ChevronRight className="w-4 h-4 text-neutral-400" />
           </span>
@@ -574,8 +763,10 @@ interface AccountSettingsViewProps {
   activeSettings: UserSettings;
   onUpdateSettings: (patch: Partial<UserSettings>) => Promise<void>;
   onOpenAuth: () => void;
+  onOpenSwitchAccount?: () => void;
   onLogout: () => void;
   onOpenPanel: (panel: AccountPanelType) => void;
+  onOpenPaymentModal?: () => void;
   onUserUpdated: (user: AuthUser) => void;
   onWatchVideo?: (video: VideoItem) => void;
   onWatchShort?: (shortItem: VideoItem) => void;
@@ -587,15 +778,24 @@ export function AccountSettingsView({
   activeSettings,
   onUpdateSettings,
   onOpenAuth,
+  onOpenSwitchAccount,
   onLogout,
   onOpenPanel,
+  onOpenPaymentModal,
   onUserUpdated,
   onWatchVideo,
   onWatchShort,
   onToast,
 }: AccountSettingsViewProps) {
-  const [name, setName] = useState(user?.name ?? '');
-  const [handle, setHandle] = useState(user?.handle ?? '');
+  const {
+    name,
+    setName,
+    nameError,
+    isUniqueNameEntered,
+    suggestions: holderSuggestions,
+  } = useProfileNameValidation(user?.name ?? '', user?.id);
+  const [handle, setHandle] = useState(sanitizeHolderHandle(user?.handle ?? ''));
+  const [handleManuallyEdited, setHandleManuallyEdited] = useState(false);
   const [bio, setBio] = useState(user?.bio ?? '');
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl ?? '');
   const [bannerUrl, setBannerUrl] = useState(user?.bannerUrl ?? '');
@@ -606,6 +806,8 @@ export function AccountSettingsView({
   const [newPassword, setNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [pendingBannerFile, setPendingBannerFile] = useState<File | null>(null);
+  const [savingBanner, setSavingBanner] = useState(false);
 
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const bannerInputRef = useRef<HTMLInputElement | null>(null);
@@ -615,11 +817,11 @@ export function AccountSettingsView({
       setHistory([]);
       return;
     }
-    setName(user.name);
-    setHandle(user.handle);
+    setHandle(sanitizeHolderHandle(user.handle) || user.handle.replace(/@+/g, ''));
     setBio(user.bio);
     setAvatarUrl(user.avatarUrl);
     setBannerUrl(user.bannerUrl);
+    setHandleManuallyEdited(false);
     api
       .getHistory()
       .then((res) => setHistory(res.history))
@@ -631,9 +833,11 @@ export function AccountSettingsView({
       const res = await api.uploadFile(file);
       if (target === 'avatar') setAvatarUrl(res.url);
       else setBannerUrl(res.url);
-      onToast(
-        `${target === 'avatar' ? 'Profile picture' : 'Channel banner'} uploaded. Click Save Profile to apply.`
+      const saved = await api.updateProfile(
+        target === 'avatar' ? { avatarUrl: res.url } : { bannerUrl: res.url }
       );
+      onUserUpdated(saved.user);
+      onToast(target === 'avatar' ? 'Profile photo updated' : 'Channel banner updated');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Image upload failed');
     }
@@ -641,6 +845,10 @@ export function AccountSettingsView({
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (nameError) {
+      onToast('Please enter a unique Profile Name before saving');
+      return;
+    }
     setSavingProfile(true);
     try {
       const res = await api.updateProfile({
@@ -729,7 +937,7 @@ export function AccountSettingsView({
               value={activeSettings.defaultQuality}
               onChange={(e) => {
                 const q = e.target.value as UserSettings['defaultQuality'];
-                if (q === '1080p 60 Prime HD' && activeSettings.membershipPlan === 'none') {
+                if (q === '1080p 60 Prime HD' && !hasActiveSubscription(activeSettings)) {
                   onToast('1080p 60 Prime HD requires an active subscription');
                   onOpenPanel('memberships');
                   return;
@@ -746,7 +954,7 @@ export function AccountSettingsView({
               <option value="720p 60">720p 60</option>
               <option value="1080p 60 HD">1080p 60 HD</option>
               <option value="1080p 60 Prime HD">
-                1080p 60 Prime HD {activeSettings.membershipPlan === 'none' ? '(Subscription)' : ''}
+                1080p 60 Prime HD {!hasActiveSubscription(activeSettings) ? '(Subscription)' : ''}
               </option>
             </select>
           </div>
@@ -882,32 +1090,53 @@ export function AccountSettingsView({
             </div>
 
             <div className="space-y-3">
-              <div className="relative h-32 rounded-xl overflow-hidden bg-[#0f0f0f] border border-white/10">
-                <MediaImage
-                  src={bannerUrl}
-                  alt="Channel banner"
-                  fallbackType="banner"
-                  className="w-full h-full object-cover"
-                />
+              <div className="relative h-32 rounded-xl overflow-hidden bg-black border border-white/10">
+                {bannerUrl ? (
+                  <MediaImage
+                    src={bannerUrl}
+                    alt="Channel banner"
+                    fallbackType="banner"
+                    className="w-full h-full object-cover"
+                  />
+                ) : null}
                 <input
                   ref={bannerInputRef}
                   type="file"
                   accept="image/*"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) handleImagePick(f, 'banner');
+                    e.target.value = '';
+                    if (f) setPendingBannerFile(f);
                   }}
                   className="hidden"
                 />
                 <button
                   type="button"
-                  onClick={() => bannerInputRef.current?.click()}
+                  onClick={() =>
+                    openDeviceImagePicker(bannerInputRef.current, activeSettings.interfaceMode)
+                  }
+                  title={`Change Banner (${getDeviceMediaInfo(activeSettings.interfaceMode).pickerHint})`}
                   className="absolute bottom-2.5 right-2.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-black text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
                 >
                   <Camera className="w-3.5 h-3.5" />
                   <span>Change Banner</span>
                 </button>
               </div>
+
+              <BannerAdjustModal
+                file={pendingBannerFile}
+                saving={savingBanner}
+                onCancel={() => setPendingBannerFile(null)}
+                onConfirm={async (adjustedFile) => {
+                  setSavingBanner(true);
+                  try {
+                    await handleImagePick(adjustedFile, 'banner');
+                    setPendingBannerFile(null);
+                  } finally {
+                    setSavingBanner(false);
+                  }
+                }}
+              />
 
               <div className="flex items-center gap-4">
                 <div className="relative w-16 h-16 rounded-full overflow-hidden border border-white/15 shrink-0">
@@ -924,68 +1153,144 @@ export function AccountSettingsView({
                   accept="image/*"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) handleImagePick(f, 'avatar');
+                    e.target.value = '';
+                    if (f) void handleImagePick(f, 'avatar');
                   }}
                   className="hidden"
                 />
                 <button
                   type="button"
-                  onClick={() => avatarInputRef.current?.click()}
-                  className="px-4 py-2 rounded-full bg-[#272727] hover:bg-[#383838] text-xs font-semibold text-white cursor-pointer"
+                  onClick={() =>
+                    openDeviceImagePicker(avatarInputRef.current, activeSettings.interfaceMode)
+                  }
+                  title={`Change Photo (${getDeviceMediaInfo(activeSettings.interfaceMode).pickerHint})`}
+                  className="px-4 py-2 rounded-full bg-[#272727] hover:bg-[#383838] text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer"
                 >
-                  Upload New Avatar
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Change Photo</span>
                 </button>
+                <span className="text-[11px] text-neutral-400">
+                  {getDeviceMediaInfo(activeSettings.interfaceMode).pickerHint}
+                </span>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-neutral-300 mb-1">
-                  Channel Name
+                  Profile Name <span className="text-red-400">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none focus:border-white/40"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setName(next);
+                    if (!handleManuallyEdited) {
+                      const derived = slugifyHandleFromName(next);
+                      if (derived) setHandle(derived);
+                    }
+                  }}
+                  className={`w-full px-3.5 py-2.5 rounded-lg border text-sm outline-none transition-colors ${
+                    nameError
+                      ? 'bg-[#0f0f0f] border-red-500 text-white focus:border-red-500'
+                      : isUniqueNameEntered
+                        ? 'bg-emerald-500/15 border-emerald-500 text-emerald-100 focus:border-emerald-400'
+                        : 'bg-[#0f0f0f] border-white/10 text-white focus:border-white/40'
+                  }`}
                 />
+                {nameError && (
+                  <div className="mt-1.5 flex items-center gap-1.5 text-xs text-red-400 font-bold bg-red-500/10 border border-red-500/40 px-3 py-1.5 rounded-lg">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-400" />
+                    <span>{nameError}</span>
+                  </div>
+                )}
               </div>
               <div>
-                <label className="block text-xs font-medium text-neutral-300 mb-1">Handle</label>
-                <div className="flex items-center bg-[#0f0f0f] border border-white/10 rounded-lg px-3.5">
-                  <span className="text-neutral-500 text-sm">@</span>
+                <label className="block text-xs font-medium text-neutral-300 mb-1">
+                  Holder Name <span className="text-red-400">*</span>
+                </label>
+                <div className="flex items-center bg-[#0f0f0f] border border-white/10 rounded-lg overflow-hidden focus-within:border-white/40">
+                  <span className="px-3 py-2.5 bg-[#1a1a1f] border-r border-white/10 text-neutral-300 text-sm font-mono select-none shrink-0">
+                    @
+                  </span>
                   <input
                     type="text"
                     required
-                    value={handle}
-                    onChange={(e) => setHandle(e.target.value.replace(/^@+/, ''))}
-                    className="flex-1 bg-transparent py-2.5 pl-1 text-sm text-white outline-none"
+                    value={handle.replace(/@+/g, '')}
+                    onChange={(e) => {
+                      setHandleManuallyEdited(true);
+                      setHandle(sanitizeHolderHandle(e.target.value));
+                    }}
+                    className="flex-1 bg-transparent py-2.5 px-2.5 text-sm text-white outline-none font-mono"
                   />
                 </div>
+                {holderSuggestions.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    <div className="text-[11px] font-semibold text-neutral-400 flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-sky-400" />
+                      <span>Smart Holder Name Suggestions (1-tap to pick):</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {holderSuggestions.map((sug) => {
+                        const cleanSug = sanitizeHolderHandle(sug);
+                        if (!cleanSug) return null;
+                        return (
+                          <button
+                            key={cleanSug}
+                            type="button"
+                            onClick={() => {
+                              setHandleManuallyEdited(true);
+                              setHandle(cleanSug);
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-[#272727] hover:bg-[#383838] border border-white/10 hover:border-sky-400/40 text-[11px] text-sky-300 font-mono transition-colors cursor-pointer"
+                          >
+                            @{cleanSug}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-neutral-300 mb-1">
-                Channel Bio
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-neutral-300">
+                  Channel Bio
+                </label>
+                <span className="text-[11px] text-neutral-400 tabular-nums">
+                  {countBioWords(bio).toLocaleString()} / {MAX_BIO_WORDS.toLocaleString()} words
+                </span>
+              </div>
               <textarea
                 rows={3}
                 value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                placeholder="Tell viewers about your channel..."
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none focus:border-white/40 resize-none"
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (countBioWords(next) <= MAX_BIO_WORDS || next.length <= bio.length) {
+                    setBio(next);
+                  } else {
+                    onToast(`Bio limit is ${MAX_BIO_WORDS.toLocaleString()} words`);
+                  }
+                }}
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none focus:border-white/40 resize-y"
               />
             </div>
 
             <div className="flex justify-end">
               <button
                 type="submit"
-                disabled={savingProfile}
-                className="px-5 py-2 rounded-full bg-white text-black hover:bg-neutral-200 disabled:opacity-60 text-xs font-bold cursor-pointer"
+                disabled={savingProfile || Boolean(nameError)}
+                className={`px-5 py-2 rounded-full disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold cursor-pointer transition-colors ${
+                  isUniqueNameEntered
+                    ? 'bg-red-600 hover:bg-red-500 text-white'
+                    : 'bg-white hover:bg-neutral-200 text-black'
+                }`}
               >
-                {savingProfile ? 'Saving...' : 'Save Profile'}
+                {savingProfile ? 'Publishing...' : 'Publish'}
               </button>
             </div>
           </form>
@@ -1015,12 +1320,12 @@ export function AccountSettingsView({
               </div>
               <div>
                 <label className="block text-xs font-medium text-neutral-300 mb-1">
-                  New Password
+                  New Password (8+ chars, letters & numbers)
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={4}
+                  minLength={8}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-lg bg-[#0f0f0f] border border-white/10 text-sm text-white outline-none"
@@ -1057,24 +1362,43 @@ export function AccountSettingsView({
         </div>
       )}
 
-      {/* Section 4: Account Center, Location (All Countries), Family Center & Your Data */}
+      {/* Section 4: Fixed Account Center, Location (All Countries), Family Center & Your Data */}
       <div className="rounded-2xl bg-[#181818] border border-white/10 divide-y divide-white/10 overflow-hidden">
-        <button
-          type="button"
-          onClick={onOpenAuth}
-          className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
-        >
-          <div>
-            <div className="text-sm font-semibold text-white flex items-center gap-2.5">
-              <Users className="w-4 h-4 text-neutral-300" />
-              <span>Switch account</span>
+        {user ? (
+          <button
+            type="button"
+            onClick={onOpenSwitchAccount}
+            className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-semibold text-white flex items-center gap-2.5">
+                <ArrowLeftRight className="w-4 h-4 text-sky-400" />
+                <span>Switch account</span>
+              </div>
+              <div className="text-xs text-neutral-400 mt-0.5 pl-6.5">
+                Signed in as {user.name} (@{user.handle.replace(/@+/g, '')}) · Create or switch accounts under {user.email}
+              </div>
             </div>
-            <div className="text-xs text-neutral-400 mt-0.5 pl-6.5">
-              {user ? `Logged in as ${user.name} (@${user.handle})` : 'Login or switch between ZetFlix accounts'}
+            <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="w-full px-6 py-4 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
+          >
+            <div>
+              <div className="text-sm font-semibold text-white flex items-center gap-2.5">
+                <Users className="w-4 h-4 text-neutral-300" />
+                <span>Login or Create Account</span>
+              </div>
+              <div className="text-xs text-neutral-400 mt-0.5 pl-6.5">
+                Sign in with your Gmail or create a new ZetFlix account
+              </div>
             </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
-        </button>
+            <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+          </button>
+        )}
 
         <button
           type="button"
@@ -1226,23 +1550,25 @@ export function AccountSettingsView({
       {/* Section 6 (Bottom of Settings): Purchases and memberships */}
       <div className="p-6 rounded-2xl bg-[#181818] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <CreditCard className="w-5 h-5 text-red-400 mt-0.5 shrink-0" />
+          <CreditCard className="w-5 h-5 text-sky-400 mt-0.5 shrink-0" />
           <div>
-            <h2 className="text-base font-bold text-white">Purchases and memberships</h2>
+            <h2 className="text-base font-bold text-white">Membership & Verified Blue Tick</h2>
             <p className="text-xs text-neutral-400 mt-0.5">
               {activeSettings.membershipPlan === 'none'
-                ? 'Explore ZetFlix Premium plans, channel memberships, and active purchases.'
-                : `Active Membership: ${activeSettings.membershipPlan.charAt(0).toUpperCase() + activeSettings.membershipPlan.slice(1)} Plan`}
+                ? 'Pay via dynamic exact-amount QR or Auto-Pay to unlock Blue Tick & all features.'
+                : `Active Membership: ${activeSettings.membershipPlan.charAt(0).toUpperCase() + activeSettings.membershipPlan.slice(1)} Plan · Blue Tick Unlocked`}
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => onOpenPanel('memberships')}
-          className="px-5 py-2.5 rounded-full bg-white text-black hover:bg-neutral-200 text-xs font-bold shrink-0 cursor-pointer"
-        >
-          Manage Memberships
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => (onOpenPaymentModal ? onOpenPaymentModal() : onOpenPanel('memberships'))}
+            className="px-5 py-2.5 rounded-full bg-sky-500 text-black hover:bg-sky-400 text-xs font-extrabold cursor-pointer"
+          >
+            {activeSettings.membershipPlan === 'none' ? 'Buy Membership / Get Blue Tick' : 'Manage Membership'}
+          </button>
+        </div>
       </div>
     </div>
   );

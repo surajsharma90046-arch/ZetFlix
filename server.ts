@@ -11,6 +11,7 @@ import {
   UPLOADS_DIR,
   hashPassword,
   verifyPassword,
+  hashSessionToken,
   defaultSettings,
   type UserRecord,
   type VideoRecord,
@@ -27,7 +28,48 @@ const httpServer = http.createServer(app);
 httpServer.requestTimeout = 15 * 60 * 1000;
 httpServer.headersTimeout = 65_000;
 
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_COOKIE_NAME = 'zf_session';
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
 app.use(express.json({ limit: '15mb' }));
+
+// Origin & CSRF guard on mutating API routes
+app.use('/api', (req, res, next) => {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    next();
+    return;
+  }
+  const origin = req.headers.origin;
+  const expectedHost = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  if (origin && expectedHost) {
+    try {
+      const originHost = new URL(origin).host;
+      if (originHost !== expectedHost) {
+        res.status(403).json({ error: 'Cross-origin request blocked.' });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'Invalid request origin.' });
+      return;
+    }
+  }
+  const hasCookieAuth = Boolean(parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME]);
+  const hasBearer = Boolean(req.headers.authorization?.startsWith('Bearer '));
+  if (hasCookieAuth && !hasBearer) {
+    const customHdr = req.headers['x-requested-with'];
+    if (customHdr !== 'ZetFlix' && !origin) {
+      res.status(403).json({ error: 'Missing required request verification header.' });
+      return;
+    }
+  }
+  next();
+});
 
 // Configure multer for real video, thumbnail, avatar, banner, and post image uploads
 const storage = multer.diskStorage({
@@ -84,17 +126,25 @@ const upload = multer({
 // Serve uploaded media with HTTP 206 Partial Content byte-range streaming
 app.get('/uploads/:filename', (req, res) => {
   const safeName = path.basename(req.params.filename);
-  let filePath = path.join(UPLOADS_DIR, safeName);
+  if (!safeName || safeName === '.' || safeName === '..') {
+    res.status(400).json({ error: 'Invalid filename' });
+    return;
+  }
+  let filePath = path.resolve(UPLOADS_DIR, safeName);
+  if (!filePath.startsWith(UPLOADS_DIR + path.sep)) {
+    res.status(403).json({ error: 'Access denied' });
+    return;
+  }
   if (!fs.existsSync(filePath) && safeName.endsWith('_prime.mp4')) {
     // Graceful fallback if Double-HD background encode is still finishing
     const base = safeName.slice(0, -'_prime.mp4'.length);
     const candidates = [
-      path.join(UPLOADS_DIR, `${base}_hd.mp4`),
-      path.join(UPLOADS_DIR, `${base}.mp4`),
-      path.join(UPLOADS_DIR, `${base}.webm`),
+      path.resolve(UPLOADS_DIR, `${base}_hd.mp4`),
+      path.resolve(UPLOADS_DIR, `${base}.mp4`),
+      path.resolve(UPLOADS_DIR, `${base}.webm`),
     ];
     for (const c of candidates) {
-      if (fs.existsSync(c)) {
+      if (c.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(c)) {
         filePath = c;
         break;
       }
@@ -125,7 +175,8 @@ app.get('/uploads/:filename', (req, res) => {
   const contentType = mimeMap[ext] ?? 'application/octet-stream';
   const range = req.headers.range;
 
-  if (range && contentType.startsWith('video/') && stat.size > 0) {
+  const isDownload = req.query.download === '1';
+  if (!isDownload && range && contentType.startsWith('video/') && stat.size > 0) {
     const parts = range.replace(/bytes=/, '').split('-');
     const start = parseInt(parts[0], 10);
     const parsedEnd = parts[1]
@@ -145,14 +196,65 @@ app.get('/uploads/:filename', (req, res) => {
     });
     fs.createReadStream(filePath, { start, end }).pipe(res);
   } else {
-    res.writeHead(200, {
+    const headers: Record<string, string | number> = {
       'Content-Length': stat.size,
       'Content-Type': contentType,
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'public, max-age=86400',
-    });
+    };
+    if (isDownload) {
+      const dlName = (typeof req.query.name === 'string' && req.query.name.trim()
+        ? req.query.name.trim().replace(/[^a-zA-Z0-9._-]+/g, '_')
+        : path.basename(filePath)
+      ).slice(0, 80);
+      headers['Content-Disposition'] = `attachment; filename="${dlName}"`;
+    }
+    res.writeHead(200, headers);
     fs.createReadStream(filePath).pipe(res);
   }
+});
+
+// Safe confined download endpoint for uploaded media and public video assets
+app.get('/api/download', (req, res) => {
+  const target = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+  const requestedName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+  if (!target) {
+    res.status(400).json({ error: 'Download path is required.' });
+    return;
+  }
+
+  let resolvedPath = '';
+  if (target.startsWith('/uploads/')) {
+    const safeName = path.basename(target);
+    resolvedPath = path.resolve(UPLOADS_DIR, safeName);
+    if (!resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
+      res.status(403).json({ error: 'Access denied.' });
+      return;
+    }
+  } else if (target.startsWith('/assets/')) {
+    const publicAssetsDir = path.resolve(process.cwd(), 'public/assets');
+    const rel = target.slice('/assets/'.length).replace(/^\/+/, '');
+    resolvedPath = path.resolve(publicAssetsDir, rel);
+    if (!resolvedPath.startsWith(publicAssetsDir + path.sep)) {
+      res.status(403).json({ error: 'Access denied.' });
+      return;
+    }
+  } else {
+    res.status(400).json({ error: 'Unsupported download source.' });
+    return;
+  }
+
+  if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+    res.status(404).json({ error: 'File not found.' });
+    return;
+  }
+
+  const ext = path.extname(resolvedPath).toLowerCase() || '.mp4';
+  const baseSafe = (requestedName || path.basename(resolvedPath, ext))
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .slice(0, 64);
+  const downloadFilename = `${baseSafe || 'zetflix_media'}${ext}`;
+  res.download(resolvedPath, downloadFilename);
 });
 
 // Local SVG artwork endpoint
@@ -163,15 +265,79 @@ app.get('/api/artwork/:slug', (req, res) => {
   res.send(svg);
 });
 
-// Helper: Resolve authenticated user from Bearer token
-function getAuthUser(req: express.Request): UserRecord | null {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+function parseCookies(cookieHeader?: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function appendCookie(res: express.Response, cookieValue: string): void {
+  const existing = res.getHeader('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', [cookieValue]);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookieValue]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookieValue]);
+  }
+}
+
+function setSessionCookie(res: express.Response, token: string): void {
+  appendCookie(
+    res,
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`
+  );
+}
+
+function clearSessionCookie(res: express.Response): void {
+  appendCookie(
+    res,
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
+  );
+}
+
+function clearLegacyLockCookie(res: express.Response): void {
+  appendCookie(
+    res,
+    `zf_account_lock=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`
+  );
+}
+
+function resolveUserFromToken(token?: string | null): UserRecord | null {
   if (!token) return null;
-  const session = store.db.sessions.find((s) => s.token === token);
+  const tokenHash = hashSessionToken(token);
+  const nowMs = Date.now();
+  const session = store.db.sessions.find(
+    (s) => s.tokenHash === tokenHash && new Date(s.expiresAt).getTime() > nowMs
+  );
   if (!session) return null;
-  return store.db.users.find((u) => u.id === session.userId) ?? null;
+  const user = store.db.users.find((u) => u.id === session.userId && !u.isSystemChannel);
+  return user ?? null;
+}
+
+function extractSessionToken(req: express.Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const t = authHeader.slice(7).trim();
+    if (t) return t;
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[SESSION_COOKIE_NAME] || null;
+}
+
+function getAuthUser(req: express.Request): UserRecord | null {
+  return resolveUserFromToken(extractSessionToken(req));
 }
 
 function requireAuth(req: express.Request, res: express.Response): UserRecord | null {
@@ -181,6 +347,61 @@ function requireAuth(req: express.Request, res: express.Response): UserRecord | 
     return null;
   }
   return user;
+}
+
+function createUserSession(res: express.Response, user: UserRecord): string {
+  const nowMs = Date.now();
+  // Prune expired sessions opportunistically
+  store.db.sessions = store.db.sessions.filter(
+    (s) => new Date(s.expiresAt).getTime() > nowMs
+  );
+  const token = crypto.randomBytes(32).toString('hex');
+  store.db.sessions.push({
+    tokenHash: hashSessionToken(token),
+    userId: user.id,
+    createdAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + SESSION_TTL_MS).toISOString(),
+  });
+  setSessionCookie(res, token);
+  clearLegacyLockCookie(res);
+  return token;
+}
+
+function sanitizeSafeUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed.slice(0, 1000);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().slice(0, 1000);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function isStrongPassword(password: string): boolean {
+  return password.length >= 8 && /[a-zA-Z]/.test(password) && /[0-9]/.test(password);
+}
+
+const authRateBuckets = new Map<string, number[]>();
+function checkAuthRateLimit(req: express.Request, res: express.Response): boolean {
+  const key = req.ip || 'unknown';
+  const now = Date.now();
+  const windowMs = 5 * 60 * 1000;
+  const recent = (authRateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 20) {
+    res.status(429).json({ error: 'Too many authentication attempts. Please wait a few minutes.' });
+    return false;
+  }
+  recent.push(now);
+  authRateBuckets.set(key, recent);
+  return true;
 }
 
 function enrichVideo(v: VideoRecord, currentUserId: string | null) {
@@ -196,9 +417,10 @@ function enrichVideo(v: VideoRecord, currentUserId: string | null) {
   return {
     ...v,
     channelName: channel?.name ?? 'Unknown Creator',
-    channelHandle: channel?.handle ?? 'creator',
-    channelAvatar: channel?.avatarUrl ?? '/api/artwork/avatar-om',
+    channelHandle: (channel?.handle ?? 'creator').replace(/@+/g, ''),
+    channelAvatar: channel?.avatarUrl ?? '',
     channelSubscriberCount: store.getSubscriberCount(v.channelId),
+    channelVerified: store.isUserVerified(channel),
     isSubscribed: store.isSubscribed(currentUserId, v.channelId),
     likesCount: v.likedBy.length,
     isLiked: currentUserId ? v.likedBy.includes(currentUserId) : false,
@@ -246,9 +468,10 @@ function enrichPost(p: PostRecord, currentUserId: string | null) {
     quizExplanation: p.quizExplanation,
     createdAt: p.createdAt,
     channelName: channel?.name ?? 'Creator',
-    channelHandle: channel?.handle ?? 'creator',
-    channelAvatar: channel?.avatarUrl ?? '/api/artwork/avatar-om',
+    channelHandle: (channel?.handle ?? 'creator').replace(/@+/g, ''),
+    channelAvatar: channel?.avatarUrl ?? '',
     channelSubscriberCount: store.getSubscriberCount(p.channelId),
+    channelVerified: store.isUserVerified(channel),
     isSubscribed: store.isSubscribed(currentUserId, p.channelId),
     likesCount: p.likedBy.length,
     isLiked: currentUserId ? p.likedBy.includes(currentUserId) : false,
@@ -261,9 +484,10 @@ function enrichStream(s: LiveStreamRecord, currentUserId: string | null) {
   return {
     ...s,
     channelName: channel?.name ?? 'Live Creator',
-    channelHandle: channel?.handle ?? 'creator',
-    channelAvatar: channel?.avatarUrl ?? '/api/artwork/avatar-om',
+    channelHandle: (channel?.handle ?? 'creator').replace(/@+/g, ''),
+    channelAvatar: channel?.avatarUrl ?? '',
     channelSubscriberCount: store.getSubscriberCount(s.channelId),
+    channelVerified: store.isUserVerified(channel),
     isSubscribed: store.isSubscribed(currentUserId, s.channelId),
     viewerCount: getStreamViewerCount(s.id),
   };
@@ -301,6 +525,15 @@ function broadcastGlobal(event: string, payload: unknown) {
   }
 }
 
+function broadcastToUser(userId: string, event: string, payload: unknown) {
+  const message = JSON.stringify({ event, payload });
+  for (const c of clients) {
+    if (c.userId === userId && c.ws.readyState === WebSocket.OPEN) {
+      c.ws.send(message);
+    }
+  }
+}
+
 function broadcastToStream(streamId: string, event: string, payload: unknown, exclude?: ClientMeta) {
   const message = JSON.stringify({ event, payload });
   for (const c of clients) {
@@ -310,8 +543,15 @@ function broadcastToStream(streamId: string, event: string, payload: unknown, ex
   }
 }
 
-wss.on('connection', (ws) => {
-  const meta: ClientMeta = { ws, userId: null, streamId: null, role: null };
+wss.on('connection', (ws, req) => {
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieUser = resolveUserFromToken(cookies[SESSION_COOKIE_NAME]);
+  const meta: ClientMeta = {
+    ws,
+    userId: cookieUser?.id ?? null,
+    streamId: null,
+    role: null,
+  };
   clients.add(meta);
 
   ws.on('message', (raw) => {
@@ -321,15 +561,26 @@ wss.on('connection', (ws) => {
 
       if (msg.event === 'auth') {
         const token = typeof payload.token === 'string' ? payload.token : '';
-        const session = store.db.sessions.find((s) => s.token === token);
-        meta.userId = session?.userId ?? null;
+        const authed = resolveUserFromToken(token);
+        if (authed) {
+          meta.userId = authed.id;
+        } else if (!token) {
+          meta.userId = cookieUser?.id ?? null;
+        }
         return;
       }
 
       if (msg.event === 'stream:join') {
         const prevStream = meta.streamId;
         const streamId = typeof payload.streamId === 'string' ? payload.streamId : null;
-        const role = payload.role === 'broadcaster' ? 'broadcaster' : 'viewer';
+        let role: 'broadcaster' | 'viewer' =
+          payload.role === 'broadcaster' ? 'broadcaster' : 'viewer';
+        if (role === 'broadcaster') {
+          const stream = store.db.streams.find((s) => s.id === streamId && s.isLive);
+          if (!stream || !meta.userId || stream.channelId !== meta.userId) {
+            role = 'viewer';
+          }
+        }
         meta.streamId = streamId;
         meta.role = role;
 
@@ -366,7 +617,7 @@ wss.on('connection', (ws) => {
       if (msg.event === 'stream:frame') {
         const streamId = typeof payload.streamId === 'string' ? payload.streamId : null;
         const frame = typeof payload.frame === 'string' ? payload.frame : null;
-        if (!streamId || !frame) return;
+        if (!streamId || !frame || frame.length > 2_000_000) return;
         const stream = store.db.streams.find((s) => s.id === streamId && s.isLive);
         if (!stream || !meta.userId || stream.channelId !== meta.userId) return;
         latestFrames.set(streamId, frame);
@@ -388,6 +639,7 @@ wss.on('connection', (ws) => {
           userName: user.name,
           userHandle: user.handle,
           userAvatar: user.avatarUrl,
+          userVerified: store.isUserVerified(user),
           text,
           createdAt: new Date().toISOString(),
         };
@@ -417,14 +669,35 @@ wss.on('connection', (ws) => {
 // ============================================================================
 // AUTH & ACCOUNT ROUTES
 // ============================================================================
+function runFirstLoginChannelCleanup(user: UserRecord): void {
+  if (user.firstLoginCompleted) return;
+  store.purgeUserChannelsAndContent(user.id);
+  user.firstLoginCompleted = true;
+}
+
+function getOwnedEmailAccounts(email: string, activeUserId: string) {
+  const emailLower = email.toLowerCase();
+  return store.db.users
+    .filter((u) => !u.isSystemChannel && u.email.toLowerCase() === emailLower)
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+    .map((u) => store.sanitizePublicUser(u, activeUserId));
+}
+
+function sortByLastUsedDesc(users: UserRecord[]): UserRecord[] {
+  return [...users].sort(
+    (a, b) =>
+      new Date(b.lastUsedAt || b.createdAt).getTime() -
+      new Date(a.lastUsedAt || a.createdAt).getTime()
+  );
+}
+
 app.get('/api/auth/me', (req, res) => {
+  clearLegacyLockCookie(res);
   const user = getAuthUser(req);
-  const demoAccounts = store.db.users
-    .filter((u) => u.isDemo)
-    .map((u) => store.sanitizePublicUser(u, user?.id ?? null));
+  const currentToken = user ? extractSessionToken(req) : null;
   res.json({
     user: user ? store.sanitizeAuthUser(user) : null,
-    demoAccounts,
+    sessionToken: currentToken,
   });
 });
 
@@ -451,43 +724,70 @@ function createAutoChannelIdentity(email: string): { name: string; handle: strin
 }
 
 app.post('/api/auth/continue', (req, res) => {
+  if (!checkAuthRateLimit(req, res)) return;
   const { email, password } = req.body as Record<string, string>;
   const cleanEmail = (email ?? '').trim().toLowerCase();
   const cleanPassword = password ?? '';
 
-  if (!cleanEmail || !cleanEmail.includes('@') || cleanPassword.length < 4) {
-    res.status(400).json({ error: 'Please enter a valid Gmail/email and a password (4+ characters).' });
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    res.status(400).json({ error: 'Please enter a valid email address.' });
     return;
   }
 
-  let user = store.db.users.find((u) => u.email.toLowerCase() === cleanEmail);
+  const matchingUsers = sortByLastUsedDesc(
+    store.db.users.filter((u) => !u.isSystemChannel && u.email.toLowerCase() === cleanEmail)
+  );
+  let user = matchingUsers.find((u) => verifyPassword(cleanPassword, u.passwordHash)) ?? matchingUsers[0];
   let isNewAccount = false;
 
   if (user) {
+    if (user.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now()) {
+      res.status(429).json({ error: 'Account temporarily locked after failed attempts. Try again later.' });
+      return;
+    }
     if (!verifyPassword(cleanPassword, user.passwordHash)) {
+      user.failedLoginAttempts = (user.failedLoginAttempts ?? 0) + 1;
+      if (user.failedLoginAttempts >= 5) {
+        user.lockedUntil = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      }
+      store.save();
       res.status(401).json({ error: 'Incorrect password for this account.' });
       return;
     }
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = undefined;
+    user.lastUsedAt = new Date().toISOString();
+    runFirstLoginChannelCleanup(user);
   } else {
+    if (!isStrongPassword(cleanPassword)) {
+      res.status(400).json({
+        error: 'Password must be at least 8 characters and include both letters and numbers.',
+      });
+      return;
+    }
     isNewAccount = true;
     const identity = createAutoChannelIdentity(cleanEmail);
+    const nowIso = new Date().toISOString();
     user = {
-      id: `user_${crypto.randomBytes(6).toString('hex')}`,
+      id: `user_${crypto.randomBytes(8).toString('hex')}`,
       name: identity.name,
       handle: identity.handle,
       email: cleanEmail,
       passwordHash: hashPassword(cleanPassword),
-      avatarUrl: `/api/artwork/avatar-${identity.handle.slice(0, 2).toLowerCase()}`,
-      bannerUrl: '/api/artwork/banner-code',
-      bio: 'Creator on ZetFlix.',
-      createdAt: new Date().toISOString(),
+      avatarUrl: '',
+      bannerUrl: '',
+      bio: '',
+      createdAt: nowIso,
+      lastUsedAt: nowIso,
+      authProvider: 'password',
+      firstLoginCompleted: true,
       settings: defaultSettings(),
     };
     store.db.users.push(user);
+    store.purgeUserChannelsAndContent(user.id);
   }
 
-  const token = crypto.randomBytes(24).toString('hex');
-  store.db.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+  const token = createUserSession(res, user);
   store.save();
 
   res.status(isNewAccount ? 201 : 200).json({
@@ -498,7 +798,11 @@ app.post('/api/auth/continue', (req, res) => {
 });
 
 app.post('/api/auth/firebase', async (req, res) => {
-  const { idToken } = req.body as { idToken?: string };
+  if (!checkAuthRateLimit(req, res)) return;
+  const { idToken, replaceExisting } = req.body as {
+    idToken?: string;
+    replaceExisting?: boolean;
+  };
   if (!idToken || typeof idToken !== 'string') {
     res.status(400).json({ error: 'Firebase ID token is required.' });
     return;
@@ -532,42 +836,64 @@ app.post('/api/auth/firebase', async (req, res) => {
     };
 
     const fbUser = verifyData.users?.[0];
-    if (!verifyResp.ok || !fbUser?.email) {
-      res.status(401).json({ error: 'Invalid or expired Google sign-in token.' });
+    if (!verifyResp.ok || !fbUser?.email || fbUser.emailVerified === false) {
+      res.status(401).json({ error: 'Invalid, unverified, or expired Google sign-in token.' });
       return;
     }
 
     const cleanEmail = fbUser.email.trim().toLowerCase();
-    let user = store.db.users.find((u) => u.email.toLowerCase() === cleanEmail);
+    const existingUsers = sortByLastUsedDesc(
+      store.db.users.filter((u) => !u.isSystemChannel && u.email.toLowerCase() === cleanEmail)
+    );
+    let user: UserRecord | undefined = existingUsers[0];
     let isNewAccount = false;
+    let replacedPrevious = false;
 
+    if (user && replaceExisting) {
+      for (const oldUser of existingUsers) {
+        store.permanentlyDeleteUserAccount(oldUser.id);
+      }
+      user = undefined;
+      replacedPrevious = true;
+    }
+
+    const nowIso = new Date().toISOString();
     if (!user) {
       isNewAccount = true;
       const identity = createAutoChannelIdentity(cleanEmail);
       const displayName = fbUser.displayName?.trim().slice(0, 60) || identity.name;
       user = {
-        id: `user_${crypto.randomBytes(6).toString('hex')}`,
+        id: `user_${crypto.randomBytes(8).toString('hex')}`,
         name: displayName,
         handle: identity.handle,
         email: cleanEmail,
-        passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
-        avatarUrl: fbUser.photoUrl || `/api/artwork/avatar-${identity.handle.slice(0, 2).toLowerCase()}`,
-        bannerUrl: '/api/artwork/banner-code',
-        bio: 'Creator on ZetFlix.',
-        createdAt: new Date().toISOString(),
+        passwordHash: '',
+        avatarUrl: '',
+        bannerUrl: '',
+        bio: '',
+        createdAt: nowIso,
+        lastUsedAt: nowIso,
+        authProvider: 'google',
+        firebaseUid: fbUser.localId,
+        firstLoginCompleted: true,
         settings: defaultSettings(),
       };
       store.db.users.push(user);
+      store.purgeUserChannelsAndContent(user.id);
+    } else {
+      user.firebaseUid = fbUser.localId || user.firebaseUid;
+      user.lastUsedAt = nowIso;
+      runFirstLoginChannelCleanup(user);
     }
 
-    const token = crypto.randomBytes(24).toString('hex');
-    store.db.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+    const token = createUserSession(res, user);
     store.save();
 
     res.status(isNewAccount ? 201 : 200).json({
       token,
       user: store.sanitizeAuthUser(user),
       isNewAccount,
+      replacedPrevious,
     });
   } catch {
     res.status(500).json({ error: 'Could not verify Firebase sign-in.' });
@@ -575,67 +901,132 @@ app.post('/api/auth/firebase', async (req, res) => {
 });
 
 app.post('/api/auth/register', (req, res) => {
-  const { email, password } = req.body as Record<string, string>;
+  if (!checkAuthRateLimit(req, res)) return;
+  const { email, password, existingPassword } = req.body as Record<string, string>;
   const cleanEmail = (email ?? '').trim().toLowerCase();
   const cleanPassword = password ?? '';
 
-  if (!cleanEmail || !cleanEmail.includes('@') || cleanPassword.length < 4) {
-    res.status(400).json({ error: 'Valid Gmail/email and password (4+ chars) are required.' });
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    res.status(400).json({ error: 'Please enter a valid Gmail/email address.' });
     return;
   }
-  if (store.db.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
-    res.status(409).json({ error: 'An account with this email already exists.' });
+  if (!isStrongPassword(cleanPassword)) {
+    res.status(400).json({
+      error: 'Password must be at least 8 characters and include both letters and numbers.',
+    });
     return;
   }
 
+  const existingUsers = store.db.users.filter(
+    (u) => !u.isSystemChannel && u.email.toLowerCase() === cleanEmail
+  );
+  let replacedPrevious = false;
+
+  if (existingUsers.length > 0) {
+    const currentUser = getAuthUser(req);
+    const primaryExisting = existingUsers[0];
+
+    const ownsActiveSession = Boolean(currentUser && currentUser.email.toLowerCase() === cleanEmail);
+    const matchesPrevPassword =
+      Boolean(primaryExisting.passwordHash) &&
+      (verifyPassword(existingPassword ?? '', primaryExisting.passwordHash) ||
+        verifyPassword(cleanPassword, primaryExisting.passwordHash));
+
+    if (!ownsActiveSession && !matchesPrevPassword) {
+      res.status(403).json({
+        error:
+          'An account with this email already exists. Enter your existing account password to permanently delete the first account and create a new one.',
+        code: 'REPLACE_REQUIRES_PASSWORD',
+      });
+      return;
+    }
+
+    for (const oldUser of existingUsers) {
+      store.permanentlyDeleteUserAccount(oldUser.id);
+    }
+    replacedPrevious = true;
+  }
+
   const identity = createAutoChannelIdentity(cleanEmail);
+  const nowIso = new Date().toISOString();
   const newUser: UserRecord = {
-    id: `user_${crypto.randomBytes(6).toString('hex')}`,
+    id: `user_${crypto.randomBytes(8).toString('hex')}`,
     name: identity.name,
     handle: identity.handle,
     email: cleanEmail,
     passwordHash: hashPassword(cleanPassword),
-    avatarUrl: `/api/artwork/avatar-${identity.handle.slice(0, 2).toLowerCase()}`,
-    bannerUrl: '/api/artwork/banner-code',
-    bio: 'Creator on ZetFlix.',
-    createdAt: new Date().toISOString(),
+    avatarUrl: '',
+    bannerUrl: '',
+    bio: '',
+    createdAt: nowIso,
+    lastUsedAt: nowIso,
+    authProvider: 'password',
+    firstLoginCompleted: true,
     settings: defaultSettings(),
   };
 
   store.db.users.push(newUser);
-  const token = crypto.randomBytes(24).toString('hex');
-  store.db.sessions.push({ token, userId: newUser.id, createdAt: new Date().toISOString() });
+  store.purgeUserChannelsAndContent(newUser.id);
+  const token = createUserSession(res, newUser);
   store.save();
 
   res.status(201).json({
     token,
     user: store.sanitizeAuthUser(newUser),
+    isNewAccount: true,
+    replacedPrevious,
   });
 });
 
 app.post('/api/auth/login', (req, res) => {
-  const { identifier, password, demoUserId } = req.body as Record<string, string>;
-  let user: UserRecord | undefined;
-
-  if (demoUserId) {
-    user = store.db.users.find((u) => u.id === demoUserId && u.isDemo);
-    if (!user) {
-      res.status(404).json({ error: 'Demo account not found.' });
-      return;
-    }
-  } else {
-    const cleanId = (identifier ?? '').trim().toLowerCase().replace(/^@/, '');
-    user = store.db.users.find(
-      (u) => u.email.toLowerCase() === cleanId || u.handle.toLowerCase() === cleanId
-    );
-    if (!user || !verifyPassword(password ?? '', user.passwordHash)) {
-      res.status(401).json({ error: 'Invalid email/handle or password.' });
-      return;
-    }
+  if (!checkAuthRateLimit(req, res)) return;
+  const { identifier, password } = req.body as Record<string, string>;
+  const cleanId = (identifier ?? '').trim().toLowerCase().replace(/^@/, '');
+  if (!cleanId || !password) {
+    res.status(400).json({ error: 'Email/handle and password are required.' });
+    return;
   }
 
-  const token = crypto.randomBytes(24).toString('hex');
-  store.db.sessions.push({ token, userId: user.id, createdAt: new Date().toISOString() });
+  const candidates = sortByLastUsedDesc(
+    store.db.users.filter(
+      (u) =>
+        !u.isSystemChannel &&
+        (u.email.toLowerCase() === cleanId || u.handle.toLowerCase() === cleanId)
+    )
+  );
+  if (candidates.length === 0) {
+    res.status(401).json({ error: 'Invalid email/handle or password.' });
+    return;
+  }
+
+  const lockedCandidate = candidates.find(
+    (u) => u.lockedUntil && new Date(u.lockedUntil).getTime() > Date.now()
+  );
+  if (lockedCandidate) {
+    res.status(429).json({
+      error: 'Too many failed login attempts. Please try again in a few minutes.',
+    });
+    return;
+  }
+
+  const user = candidates.find((u) => verifyPassword(password, u.passwordHash));
+  if (!user) {
+    const primary = candidates[0];
+    primary.failedLoginAttempts = (primary.failedLoginAttempts ?? 0) + 1;
+    if (primary.failedLoginAttempts >= 5) {
+      primary.lockedUntil = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    }
+    store.save();
+    res.status(401).json({ error: 'Invalid email/handle or password.' });
+    return;
+  }
+
+  user.failedLoginAttempts = 0;
+  user.lockedUntil = undefined;
+  user.lastUsedAt = new Date().toISOString();
+  runFirstLoginChannelCleanup(user);
+
+  const token = createUserSession(res, user);
   store.save();
 
   res.json({
@@ -644,13 +1035,155 @@ app.post('/api/auth/login', (req, res) => {
   });
 });
 
+app.get('/api/auth/my-accounts', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  res.json({
+    accounts: getOwnedEmailAccounts(user.email, user.id),
+  });
+});
+
+app.post('/api/auth/create-subaccount', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+
+  const { name, handle, avatarUrl } = req.body as {
+    name?: string;
+    handle?: string;
+    avatarUrl?: string;
+  };
+  const cleanName = (name ?? '').trim().slice(0, 60);
+  if (cleanName.length < 2) {
+    res.status(400).json({ error: 'Please enter a channel/account name (at least 2 characters).' });
+    return;
+  }
+  if (store.isNameTaken(cleanName)) {
+    res.status(409).json({
+      error:
+        'This channel name is already taken. Change at least one letter, case, or spacing to make it unique.',
+    });
+    return;
+  }
+
+  let safeAvatar = '';
+  if (typeof avatarUrl === 'string' && avatarUrl.trim()) {
+    const validatedAvatar = sanitizeSafeUrl(avatarUrl);
+    if (!validatedAvatar) {
+      res.status(400).json({ error: 'Invalid profile photo URL.' });
+      return;
+    }
+    safeAvatar = validatedAvatar;
+  }
+
+  let cleanHandle = (handle ?? '')
+    .trim()
+    .replace(/@+/g, '')
+    .replace(/[^a-zA-Z0-9_]/g, '')
+    .slice(0, 32);
+
+  if (cleanHandle) {
+    const conflict = store.db.users.find(
+      (u) => u.handle.toLowerCase() === cleanHandle.toLowerCase()
+    );
+    if (conflict) {
+      res.status(409).json({ error: 'That @handle is already taken. Please choose another.' });
+      return;
+    }
+  } else {
+    const base =
+      cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 24) || 'zetflix';
+    cleanHandle = base;
+    while (store.db.users.some((u) => u.handle.toLowerCase() === cleanHandle.toLowerCase())) {
+      cleanHandle = `${base.slice(0, 20)}_${crypto.randomInt(100, 999)}`;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  const subAccount: UserRecord = {
+    id: `user_${crypto.randomBytes(8).toString('hex')}`,
+    name: cleanName,
+    handle: cleanHandle,
+    email: user.email,
+    passwordHash: user.passwordHash,
+    avatarUrl: safeAvatar,
+    bannerUrl: '',
+    bio: '',
+    createdAt: nowIso,
+    lastUsedAt: nowIso,
+    authProvider: user.authProvider,
+    firebaseUid: user.firebaseUid,
+    firstLoginCompleted: true,
+    settings: {
+      ...defaultSettings(),
+      location: user.settings?.location || 'India',
+      interfaceMode: user.settings?.interfaceMode || 'auto',
+    },
+  };
+
+  store.db.users.push(subAccount);
+  const currentToken = extractSessionToken(req);
+  if (currentToken) {
+    const currentHash = hashSessionToken(currentToken);
+    store.db.sessions = store.db.sessions.filter((s) => s.tokenHash !== currentHash);
+  }
+  const token = createUserSession(res, subAccount);
+  store.save();
+
+  res.status(201).json({
+    token,
+    user: store.sanitizeAuthUser(subAccount),
+    accounts: getOwnedEmailAccounts(subAccount.email, subAccount.id),
+  });
+});
+
+app.post('/api/auth/switch-my-account', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+
+  const { accountId } = req.body as { accountId?: string };
+  if (!accountId || typeof accountId !== 'string') {
+    res.status(400).json({ error: 'Target account ID is required.' });
+    return;
+  }
+
+  const target = store.db.users.find((u) => u.id === accountId && !u.isSystemChannel);
+  if (!target || target.email.toLowerCase() !== user.email.toLowerCase()) {
+    res.status(403).json({
+      error:
+        'Access denied. You can only view and switch between accounts belonging to your own Gmail.',
+    });
+    return;
+  }
+
+  target.lastUsedAt = new Date().toISOString();
+  const currentToken = extractSessionToken(req);
+  if (currentToken) {
+    const currentHash = hashSessionToken(currentToken);
+    store.db.sessions = store.db.sessions.filter((s) => s.tokenHash !== currentHash);
+  }
+  const token = createUserSession(res, target);
+  store.save();
+
+  res.json({
+    token,
+    user: store.sanitizeAuthUser(target),
+    accounts: getOwnedEmailAccounts(target.email, target.id),
+  });
+});
+
 app.post('/api/auth/logout', (req, res) => {
-  const authHeader = req.headers.authorization;
-  if (authHeader?.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    store.db.sessions = store.db.sessions.filter((s) => s.token !== token);
+  const token = extractSessionToken(req);
+  if (token) {
+    const tokenHash = hashSessionToken(token);
+    store.db.sessions = store.db.sessions.filter((s) => s.tokenHash !== tokenHash);
     store.save();
   }
+  clearSessionCookie(res);
+  clearLegacyLockCookie(res);
   res.json({ ok: true });
 });
 
@@ -660,10 +1193,18 @@ app.put('/api/account/profile', (req, res) => {
   const { name, handle, bio, avatarUrl, bannerUrl } = req.body as Partial<UserRecord>;
 
   if (typeof name === 'string' && name.trim()) {
-    user.name = name.trim().slice(0, 60);
+    const cleanName = name.trim().slice(0, 60);
+    if (store.isNameTaken(cleanName, user.id)) {
+      res.status(409).json({
+        error:
+          'This channel name is already taken. Change at least one letter, case, or spacing to make it unique.',
+      });
+      return;
+    }
+    user.name = cleanName;
   }
   if (typeof handle === 'string' && handle.trim()) {
-    const cleanHandle = handle.trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 32);
+    const cleanHandle = handle.trim().replace(/@+/g, '').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 32);
     if (!cleanHandle) {
       res.status(400).json({ error: 'Handle must contain letters, numbers, or underscores.' });
       return;
@@ -678,23 +1219,72 @@ app.put('/api/account/profile', (req, res) => {
     user.handle = cleanHandle;
   }
   if (typeof bio === 'string') {
-    user.bio = bio.trim().slice(0, 500);
+    const words = bio.trim() ? bio.trim().split(/\s+/).filter(Boolean) : [];
+    if (words.length > 5000) {
+      res.status(400).json({ error: 'Channel bio cannot exceed 5,000 words.' });
+      return;
+    }
+    user.bio = bio.trim() ? bio.slice(0, 60000) : '';
   }
-  if (typeof avatarUrl === 'string' && avatarUrl.trim()) {
-    user.avatarUrl = avatarUrl.trim();
+  if (typeof avatarUrl === 'string') {
+    if (!avatarUrl.trim()) {
+      user.avatarUrl = '';
+    } else {
+      const safe = sanitizeSafeUrl(avatarUrl);
+      if (!safe) {
+        res.status(400).json({ error: 'Invalid avatar URL.' });
+        return;
+      }
+      user.avatarUrl = safe;
+    }
   }
-  if (typeof bannerUrl === 'string' && bannerUrl.trim()) {
-    user.bannerUrl = bannerUrl.trim();
+  if (typeof bannerUrl === 'string') {
+    if (!bannerUrl.trim()) {
+      user.bannerUrl = '';
+    } else {
+      const safe = sanitizeSafeUrl(bannerUrl);
+      if (!safe) {
+        res.status(400).json({ error: 'Invalid banner URL.' });
+        return;
+      }
+      user.bannerUrl = safe;
+    }
   }
 
   store.save();
   res.json({ user: store.sanitizeAuthUser(user) });
 });
 
+app.get('/api/account/check-name', (req, res) => {
+  const user = getAuthUser(req);
+  const raw = String(req.query.name ?? '').trim();
+  const forNew = String(req.query.forNew ?? '') === '1';
+  if (!raw) {
+    res.json({ available: false, name: '' });
+    return;
+  }
+  const isTaken = store.isNameTaken(raw, forNew ? undefined : user?.id);
+  res.json({
+    name: raw,
+    available: !isTaken,
+    error: isTaken
+      ? 'This channel name is already taken. Change at least one letter, case, or spacing to make it unique.'
+      : null,
+  });
+});
+
+app.get('/api/account/holder-suggestions', (req, res) => {
+  const name = String(req.query.name ?? '').trim();
+  const suggestions = store.generateHolderSuggestions(name || 'creator');
+  res.json({ suggestions });
+});
+
 app.put('/api/account/settings', (req, res) => {
   const user = requireAuth(req, res);
   if (!user) return;
-  const incoming = req.body as Partial<UserSettings>;
+  store.normalizeUserMembership(user);
+
+  const incoming = req.body as Partial<UserSettings> & { membershipDurationDays?: number };
   const allowedQualities = [
     'Auto',
     '144p',
@@ -723,11 +1313,44 @@ app.put('/api/account/settings', (req, res) => {
     return;
   }
 
+  let membershipDatesPatch: {
+    membershipStartedAt?: string;
+    membershipExpiresAt?: string;
+  } = {};
+
+  if (requestedMembership === 'none') {
+    membershipDatesPatch = {
+      membershipStartedAt: undefined,
+      membershipExpiresAt: undefined,
+    };
+  } else if (
+    incoming.membershipPlan &&
+    incoming.membershipPlan !== 'none' &&
+    (incoming.membershipPlan !== user.settings.membershipPlan ||
+      typeof incoming.membershipDurationDays === 'number' ||
+      !user.settings.membershipExpiresAt)
+  ) {
+    const rawDays =
+      typeof incoming.membershipDurationDays === 'number' &&
+      Number.isFinite(incoming.membershipDurationDays)
+        ? Math.max(1, Math.min(365, Math.round(incoming.membershipDurationDays)))
+        : 30;
+    const nowMs = Date.now();
+    membershipDatesPatch = {
+      membershipStartedAt: new Date(nowMs).toISOString(),
+      membershipExpiresAt: new Date(nowMs + rawDays * 24 * 60 * 60 * 1000).toISOString(),
+    };
+  }
+
   user.settings = {
     ...defaultSettings(),
     ...user.settings,
     ...(typeof incoming.autoplay === 'boolean' ? { autoplay: incoming.autoplay } : {}),
-    ...(requestedQuality ? { defaultQuality: requestedQuality } : {}),
+    ...(requestedQuality
+      ? { defaultQuality: requestedQuality }
+      : requestedMembership === 'none' && user.settings.defaultQuality === '1080p 60 Prime HD'
+        ? { defaultQuality: 'Auto' }
+        : {}),
     ...(typeof incoming.shortsMuted === 'boolean' ? { shortsMuted: incoming.shortsMuted } : {}),
     ...(incoming.interfaceMode && ['auto', 'desktop', 'android', 'ios', 'tablet'].includes(incoming.interfaceMode)
       ? { interfaceMode: incoming.interfaceMode }
@@ -754,6 +1377,7 @@ app.put('/api/account/settings', (req, res) => {
     ['none', 'individual', 'family', 'student'].includes(incoming.membershipPlan)
       ? { membershipPlan: incoming.membershipPlan }
       : {}),
+    ...membershipDatesPatch,
     ...(typeof incoming.subtitlesEnabled === 'boolean'
       ? { subtitlesEnabled: incoming.subtitlesEnabled }
       : {}),
@@ -782,24 +1406,596 @@ app.put('/api/account/settings', (req, res) => {
         }
       : {}),
   };
+  if (user.settings.membershipPlan === 'none') {
+    delete user.settings.membershipStartedAt;
+    delete user.settings.membershipExpiresAt;
+    delete user.settings.membershipAutoPayPendingApproval;
+  }
   store.save();
   res.json({ user: store.sanitizeAuthUser(user) });
+});
+
+const ZETFLIX_MERCHANT_PAYOUT_PHONE = '+91 8149294146';
+const PLAN_PRICE_INR: Record<'student' | 'individual' | 'family', number> = {
+  student: 79,
+  individual: 129,
+  family: 189,
+};
+
+app.post('/api/account/membership/checkout', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  store.normalizeUserMembership(user);
+
+  const { plan, billingMode, durationDays, upiRef } = req.body as {
+    plan?: 'individual' | 'family' | 'student';
+    billingMode?: 'one_time' | 'autopay';
+    durationDays?: number;
+    upiRef?: string;
+  };
+
+  if (!plan || !['individual', 'family', 'student'].includes(plan)) {
+    res.status(400).json({ error: 'Please select a valid subscription plan.' });
+    return;
+  }
+
+  const cleanBillingMode: 'one_time' | 'autopay' =
+    billingMode === 'autopay' ? 'autopay' : 'one_time';
+  const days =
+    typeof durationDays === 'number' && Number.isFinite(durationDays)
+      ? Math.max(1, Math.min(365, Math.round(durationDays)))
+      : 30;
+
+  const isUpgrade =
+    user.settings.membershipPlan !== 'none' && user.settings.membershipPlan !== plan;
+  const durationMultiplier =
+    cleanBillingMode === 'autopay'
+      ? 1
+      : days === 7
+        ? 0.35
+        : days === 90
+          ? 3
+          : days === 365
+            ? 10
+            : days / 30;
+  const amountInr = Math.max(1, Math.round(PLAN_PRICE_INR[plan] * durationMultiplier));
+  const nowMs = Date.now();
+  const cleanRef =
+    (upiRef ?? '').trim().slice(0, 64) ||
+    `UPI_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+  user.settings = {
+    ...defaultSettings(),
+    ...user.settings,
+    membershipPlan: plan,
+    membershipBillingMode: cleanBillingMode,
+    membershipStartedAt: new Date(nowMs).toISOString(),
+    membershipExpiresAt: new Date(nowMs + days * 24 * 60 * 60 * 1000).toISOString(),
+    membershipAutoPayPendingApproval: false,
+    membershipLastPaymentRef: cleanRef,
+    membershipLastAmountInr: amountInr,
+    defaultQuality: '1080p 60 Prime HD',
+  };
+
+  const payment = {
+    id: `pay_${crypto.randomBytes(6).toString('hex')}`,
+    userId: user.id,
+    userEmail: user.email,
+    plan,
+    billingMode: cleanBillingMode,
+    amountInr,
+    payoutPhone: ZETFLIX_MERCHANT_PAYOUT_PHONE,
+    upiRef: cleanRef,
+    kind: (isUpgrade ? 'upgrade' : 'initial') as 'initial' | 'upgrade',
+    createdAt: new Date(nowMs).toISOString(),
+  };
+
+  if (!Array.isArray(store.db.membershipPayments)) {
+    store.db.membershipPayments = [];
+  }
+  store.db.membershipPayments.unshift(payment);
+  store.save();
+
+  res.json({
+    user: store.sanitizeAuthUser(user),
+    payment,
+    payoutPhone: ZETFLIX_MERCHANT_PAYOUT_PHONE,
+  });
+});
+
+app.post('/api/account/membership/request-renewal-notice', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  store.normalizeUserMembership(user);
+
+  if (user.settings.membershipPlan === 'none') {
+    res.status(400).json({ error: 'No active subscription to renew.' });
+    return;
+  }
+
+  user.settings.membershipBillingMode = 'autopay';
+  user.settings.membershipAutoPayPendingApproval = true;
+  store.save();
+  res.json({ user: store.sanitizeAuthUser(user) });
+});
+
+app.post('/api/account/membership/respond-renewal', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  store.normalizeUserMembership(user);
+
+  const { approve, upiRef } = req.body as { approve?: boolean; upiRef?: string };
+  const activePlan = user.settings.membershipPlan;
+  if (activePlan === 'none') {
+    res.status(400).json({ error: 'Subscription has already expired.' });
+    return;
+  }
+
+  if (!approve) {
+    // Explicit user declined deduction -> disable Auto-Pay without charging
+    user.settings.membershipBillingMode = 'one_time';
+    user.settings.membershipAutoPayPendingApproval = false;
+    store.save();
+    res.json({
+      approved: false,
+      user: store.sanitizeAuthUser(user),
+    });
+    return;
+  }
+
+  const amountInr = PLAN_PRICE_INR[activePlan];
+  const baseMs = Math.max(
+    Date.now(),
+    user.settings.membershipExpiresAt
+      ? new Date(user.settings.membershipExpiresAt).getTime()
+      : Date.now()
+  );
+  const cleanRef =
+    (upiRef ?? '').trim().slice(0, 64) ||
+    `AUTOPAY_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+  user.settings.membershipBillingMode = 'autopay';
+  user.settings.membershipExpiresAt = new Date(
+    baseMs + 30 * 24 * 60 * 60 * 1000
+  ).toISOString();
+  user.settings.membershipAutoPayPendingApproval = false;
+  user.settings.membershipLastPaymentRef = cleanRef;
+  user.settings.membershipLastAmountInr = amountInr;
+
+  const payment = {
+    id: `pay_${crypto.randomBytes(6).toString('hex')}`,
+    userId: user.id,
+    userEmail: user.email,
+    plan: activePlan,
+    billingMode: 'autopay' as const,
+    amountInr,
+    payoutPhone: ZETFLIX_MERCHANT_PAYOUT_PHONE,
+    upiRef: cleanRef,
+    kind: 'renewal_approved' as const,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (!Array.isArray(store.db.membershipPayments)) {
+    store.db.membershipPayments = [];
+  }
+  store.db.membershipPayments.unshift(payment);
+  store.save();
+
+  res.json({
+    approved: true,
+    payment,
+    payoutPhone: ZETFLIX_MERCHANT_PAYOUT_PHONE,
+    user: store.sanitizeAuthUser(user),
+  });
 });
 
 app.put('/api/account/password', (req, res) => {
   const user = requireAuth(req, res);
   if (!user) return;
   const { currentPassword, newPassword } = req.body as Record<string, string>;
-  if (!verifyPassword(currentPassword ?? '', user.passwordHash)) {
+  if (user.passwordHash && !verifyPassword(currentPassword ?? '', user.passwordHash)) {
     res.status(400).json({ error: 'Current password is incorrect.' });
     return;
   }
-  if (!newPassword || newPassword.length < 4) {
-    res.status(400).json({ error: 'New password must be at least 4 characters.' });
+  if (!newPassword || !isStrongPassword(newPassword)) {
+    res.status(400).json({
+      error: 'New password must be at least 8 characters and include both letters and numbers.',
+    });
     return;
   }
   user.passwordHash = hashPassword(newPassword);
   store.save();
+  res.json({ ok: true });
+});
+
+// ============================================================================
+// PAYMENT CONFIG & ADMIN MEMBERSHIP SUBMISSIONS ROUTES
+// ============================================================================
+app.get('/api/payment-config', (_req, res) => {
+  res.json({ config: store.getPaymentConfig() });
+});
+
+app.post('/api/payment-config', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const { recipientName, upiId, phoneNumber, qrCodeUrl } = req.body as Partial<{
+    recipientName: string;
+    upiId: string;
+    phoneNumber: string;
+    qrCodeUrl: string;
+  }>;
+
+  const patch: Record<string, string> = {};
+  if (typeof recipientName === 'string' && recipientName.trim()) patch.recipientName = recipientName.trim();
+  if (typeof upiId === 'string' && upiId.trim()) patch.upiId = upiId.trim();
+  if (typeof phoneNumber === 'string' && phoneNumber.trim()) patch.phoneNumber = phoneNumber.trim();
+  if (typeof qrCodeUrl === 'string' && qrCodeUrl.trim()) patch.qrCodeUrl = qrCodeUrl.trim();
+
+  const updated = store.setPaymentConfig(patch);
+  broadcastGlobal('payment_config:updated', updated);
+  res.json({ config: updated });
+});
+
+app.post('/api/membership/submit-payment', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const { plan, billingMode, durationDays, upiRef, screenshotUrl } = req.body as {
+    plan?: 'individual' | 'family' | 'student';
+    billingMode?: 'one_time' | 'autopay';
+    durationDays?: number;
+    upiRef?: string;
+    screenshotUrl?: string;
+  };
+
+  const cleanPlan = plan && ['individual', 'family', 'student'].includes(plan) ? plan : 'individual';
+  const cleanUpiRef = (upiRef ?? '').trim();
+  const safeScreenshot = screenshotUrl ? sanitizeSafeUrl(screenshotUrl) : null;
+  if (!safeScreenshot) {
+    res.status(400).json({ error: 'Please upload your payment screenshot for verification.' });
+    return;
+  }
+
+  const days =
+    typeof durationDays === 'number' && Number.isFinite(durationDays)
+      ? Math.max(1, Math.min(365, Math.round(durationDays)))
+      : 30;
+
+  const durationMultiplier =
+    billingMode === 'autopay'
+      ? 1
+      : days === 7
+        ? 0.35
+        : days === 90
+          ? 3
+          : days === 365
+            ? 10
+            : days / 30;
+  const amountInr = Math.max(1, Math.round(PLAN_PRICE_INR[cleanPlan] * durationMultiplier));
+
+  if (!Array.isArray(store.db.membershipRequests)) {
+    store.db.membershipRequests = [];
+  }
+
+  const newRequest = {
+    id: `mreq_${crypto.randomBytes(6).toString('hex')}`,
+    userId: user.id,
+    userName: user.name,
+    userHandle: user.handle,
+    userEmail: user.email,
+    userAvatar: user.avatarUrl,
+    plan: cleanPlan,
+    billingMode: billingMode === 'autopay' ? ('autopay' as const) : ('one_time' as const),
+    amountInr,
+    durationDays: days,
+    upiRef: cleanUpiRef || undefined,
+    screenshotUrl: safeScreenshot,
+    status: 'pending' as const,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.db.membershipRequests.unshift(newRequest);
+  store.save();
+
+  broadcastGlobal('membership:submitted', newRequest);
+  res.status(201).json({ ok: true, request: newRequest });
+});
+
+app.get('/api/admin/membership-requests', (_req, res) => {
+  res.json({ requests: store.db.membershipRequests || [] });
+});
+
+app.post('/api/admin/payment-config', (req, res) => {
+  const { recipientName, upiId, phoneNumber, qrCodeUrl } = req.body as Partial<{
+    recipientName: string;
+    upiId: string;
+    phoneNumber: string;
+    qrCodeUrl: string;
+  }>;
+
+  const patch: Record<string, string> = {};
+  if (typeof recipientName === 'string' && recipientName.trim()) patch.recipientName = recipientName.trim();
+  if (typeof upiId === 'string' && upiId.trim()) patch.upiId = upiId.trim();
+  if (typeof phoneNumber === 'string' && phoneNumber.trim()) patch.phoneNumber = phoneNumber.trim();
+  if (typeof qrCodeUrl === 'string' && qrCodeUrl.trim()) patch.qrCodeUrl = qrCodeUrl.trim();
+
+  const updated = store.setPaymentConfig(patch);
+  broadcastGlobal('payment_config:updated', updated);
+  res.json({ config: updated });
+});
+
+app.post('/api/admin/upload', (req, res) => {
+  upload.single('file')(req, res, (err) => {
+    if (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Upload failed' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'No file attached.' });
+      return;
+    }
+    res.status(201).json({
+      url: `/uploads/${req.file.filename}`,
+      mimeType: req.file.mimetype,
+      size: req.file.size,
+      originalName: req.file.originalname,
+    });
+  });
+});
+
+app.post('/api/admin/membership-requests/:id/review', (req, res) => {
+  const { action, adminNotes } = req.body as { action?: 'approve' | 'reject'; adminNotes?: string };
+  if (!action || !['approve', 'reject'].includes(action)) {
+    res.status(400).json({ error: 'Action must be approve or reject.' });
+    return;
+  }
+
+  if (!Array.isArray(store.db.membershipRequests)) {
+    store.db.membershipRequests = [];
+  }
+  const targetReq = store.db.membershipRequests.find((r) => r.id === req.params.id);
+  if (!targetReq) {
+    res.status(404).json({ error: 'Membership request not found.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  targetReq.reviewedAt = nowIso;
+  targetReq.adminNotes = adminNotes?.trim() || undefined;
+
+  if (action === 'approve') {
+    targetReq.status = 'approved';
+    const targetUser = store.db.users.find((u) => u.id === targetReq.userId);
+    if (targetUser) {
+      const nowMs = Date.now();
+      targetUser.settings = {
+        ...defaultSettings(),
+        ...targetUser.settings,
+        membershipPlan: targetReq.plan,
+        membershipBillingMode: targetReq.billingMode,
+        membershipStartedAt: new Date(nowMs).toISOString(),
+        membershipExpiresAt: new Date(nowMs + (targetReq.durationDays || 30) * 86400000).toISOString(),
+        membershipAutoPayPendingApproval: false,
+        membershipLastPaymentRef: targetReq.upiRef || targetReq.id,
+        membershipLastAmountInr: targetReq.amountInr,
+        defaultQuality: '1080p 60 Prime HD',
+      };
+
+      if (!Array.isArray(store.db.membershipPayments)) {
+        store.db.membershipPayments = [];
+      }
+      store.db.membershipPayments.unshift({
+        id: `pay_${crypto.randomBytes(6).toString('hex')}`,
+        userId: targetUser.id,
+        userEmail: targetUser.email,
+        plan: targetReq.plan,
+        billingMode: targetReq.billingMode,
+        amountInr: targetReq.amountInr,
+        payoutPhone: store.getPaymentConfig().phoneNumber,
+        upiRef: targetReq.upiRef || targetReq.id,
+        kind: 'initial',
+        createdAt: nowIso,
+      });
+
+      const approvedNotif = store.addNotification({
+        userId: targetUser.id,
+        kind: 'membership_approved',
+        title: 'Blue Tick & Membership Approved!',
+        message: `Your payment screenshot (₹${targetReq.amountInr} · ${targetReq.plan}) has been verified and approved! Verified Blue Tick badge and all membership features are now active.`,
+      });
+      broadcastToUser(targetUser.id, 'notification:new', approvedNotif);
+    }
+  } else {
+    targetReq.status = 'rejected';
+    const rejectedNotif = store.addNotification({
+      userId: targetReq.userId,
+      kind: 'membership_rejected',
+      title: 'Payment Screenshot Not Verified',
+      message: `Your payment screenshot for ${targetReq.plan} (₹${targetReq.amountInr}) could not be verified${adminNotes ? `: ${adminNotes}` : '. Please upload a clear payment screenshot showing the completed ₹ amount.'}`,
+    });
+    broadcastToUser(targetReq.userId, 'notification:new', rejectedNotif);
+  }
+
+  store.save();
+  broadcastGlobal('membership:reviewed', { id: targetReq.id, status: targetReq.status });
+  res.json({ ok: true, request: targetReq });
+});
+
+app.get('/api/admin/overview', (_req, res) => {
+  const creators = store.db.users
+    .filter((u) => !u.isSystemChannel)
+    .map((u) => {
+      const userVideos = store.db.videos.filter((v) => v.channelId === u.id);
+      const userShorts = userVideos.filter((v) => v.isShort);
+      const subscriberCount = store.getSubscriberCount(u.id);
+      return {
+        id: u.id,
+        name: u.name,
+        handle: (u.handle || '').replace(/@+/g, ''),
+        email: u.email,
+        avatarUrl: u.avatarUrl,
+        bio: u.bio,
+        createdAt: u.createdAt,
+        subscriberCount,
+        isVerified: store.isUserVerified(u),
+        membershipPlan: u.settings?.membershipPlan ?? 'none',
+        videoCount: userVideos.filter((v) => !v.isShort).length,
+        shortCount: userShorts.length,
+        totalViews: userVideos.reduce((sum, v) => sum + v.views, 0),
+      };
+    })
+    .sort((a, b) => b.subscriberCount - a.subscriberCount || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const videos = store.db.videos
+    .map((v) => enrichVideo(v, null))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const streams = store.db.streams
+    .map((st) => enrichStream(st, null))
+    .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+
+  res.json({
+    creators,
+    videos,
+    streams,
+    paymentConfig: store.getPaymentConfig(),
+    requests: store.db.membershipRequests || [],
+    recentNotifications: (store.db.notifications || []).filter((n) => n.kind === 'system').slice(0, 50),
+  });
+});
+
+app.post('/api/admin/notifications/send', (req, res) => {
+  const { targetMode, userIds, milestoneThreshold, title, message } = req.body as {
+    targetMode?: 'single' | 'selected' | 'milestone' | 'all';
+    userIds?: string[];
+    milestoneThreshold?: number;
+    title?: string;
+    message?: string;
+  };
+
+  const cleanTitle = (title ?? '').trim();
+  const cleanMessage = (message ?? '').trim();
+  if (!cleanTitle || !cleanMessage) {
+    res.status(400).json({ error: 'Notification title and message are required.' });
+    return;
+  }
+
+  const realCreators = store.db.users.filter((u) => !u.isSystemChannel);
+  let recipients: UserRecord[] = [];
+
+  if (targetMode === 'all') {
+    recipients = realCreators;
+  } else if (targetMode === 'milestone') {
+    const threshold = typeof milestoneThreshold === 'number' && milestoneThreshold > 0 ? milestoneThreshold : 0;
+    recipients = realCreators.filter((u) => store.getSubscriberCount(u.id) >= threshold);
+  } else {
+    const idSet = new Set(Array.isArray(userIds) ? userIds : []);
+    recipients = realCreators.filter((u) => idSet.has(u.id));
+  }
+
+  if (recipients.length === 0) {
+    res.status(400).json({ error: 'No matching creators found for this target.' });
+    return;
+  }
+
+  const createdRecords = recipients.map((u) => {
+    const record = store.addNotification({
+      userId: u.id,
+      kind: 'system',
+      title: cleanTitle,
+      message: cleanMessage,
+    });
+    broadcastToUser(u.id, 'notification:new', record);
+    return {
+      userId: u.id,
+      userName: u.name,
+      userHandle: (u.handle || '').replace(/@+/g, ''),
+      notificationId: record.id,
+    };
+  });
+
+  res.status(201).json({
+    ok: true,
+    sentCount: createdRecords.length,
+    recipients: createdRecords,
+  });
+});
+
+app.delete('/api/admin/videos/:id', (req, res) => {
+  const idx = store.db.videos.findIndex((v) => v.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Video not found.' });
+    return;
+  }
+  const [removed] = store.db.videos.splice(idx, 1);
+  store.db.comments = store.db.comments.filter(
+    (c) => !(c.targetType === 'video' && c.targetId === removed.id)
+  );
+  store.db.history = store.db.history.filter((h) => h.videoId !== removed.id);
+  store.save();
+  res.json({ ok: true, id: removed.id });
+});
+
+app.post('/api/admin/videos/:id/copyright', (req, res) => {
+  const { copyrightStatus } = req.body as { copyrightStatus?: 'passed' | 'copyrighted' };
+  const video = store.db.videos.find((v) => v.id === req.params.id);
+  if (!video) {
+    res.status(404).json({ error: 'Video not found.' });
+    return;
+  }
+  const status = copyrightStatus === 'copyrighted' ? 'copyrighted' : 'passed';
+  const monetizationEnabled = status === 'passed';
+  video.copyrightStatus = status;
+  video.copyrightDetails = {
+    visualMatchPercent: video.copyrightDetails?.visualMatchPercent ?? (status === 'copyrighted' ? 85 : 0),
+    audioMatchPercent: video.copyrightDetails?.audioMatchPercent ?? (status === 'copyrighted' ? 85 : 0),
+    overallMatchPercent: video.copyrightDetails?.overallMatchPercent ?? (status === 'copyrighted' ? 85 : 0),
+    matchedVideoId: video.copyrightDetails?.matchedVideoId,
+    matchedVideoTitle: video.copyrightDetails?.matchedVideoTitle,
+    matchedChannelName: video.copyrightDetails?.matchedChannelName,
+    songMatched: video.copyrightDetails?.songMatched ?? false,
+    monetizationEnabled,
+    checkedAt: new Date().toISOString(),
+  };
+
+  const notif = store.addNotification({
+    userId: video.channelId,
+    kind: status === 'copyrighted' ? 'copyright_alert' : 'system',
+    title:
+      status === 'copyrighted'
+        ? 'Copyright Claim Applied by Admin'
+        : 'Copyright Cleared · Monetization Active',
+    message:
+      status === 'copyrighted'
+        ? `Admin flagged "${video.title}" for copyright. Monetization is disabled.`
+        : `Admin cleared copyright on "${video.title}". Monetization is now enabled.`,
+    targetVideoId: video.id,
+  });
+  broadcastToUser(video.channelId, 'notification:new', notif);
+  store.save();
+
+  broadcastGlobal('video:copyright_updated', {
+    videoId: video.id,
+    copyrightStatus: video.copyrightStatus,
+    copyrightDetails: video.copyrightDetails,
+  });
+  res.json({ ok: true, video: enrichVideo(video, null) });
+});
+
+app.get('/api/notifications', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const notifs = (store.db.notifications || []).filter((n) => n.userId === user.id);
+  res.json({ notifications: notifs });
+});
+
+app.post('/api/notifications/:id/read', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const notif = (store.db.notifications || []).find((n) => n.id === req.params.id && n.userId === user.id);
+  if (notif) {
+    notif.read = true;
+    store.save();
+  }
   res.json({ ok: true });
 });
 
@@ -920,11 +2116,12 @@ app.post('/api/videos', (req, res) => {
   } = req.body as Omit<Partial<VideoRecord>, 'tags'> & { tags?: string[] | string };
 
   const cleanTitle = (title ?? '').trim();
-  const cleanVideoUrl = (videoUrl ?? '').trim();
+  const cleanVideoUrl = sanitizeSafeUrl(videoUrl);
   if (!cleanTitle || !cleanVideoUrl) {
-    res.status(400).json({ error: 'Title and video file or URL are required.' });
+    res.status(400).json({ error: 'Valid title and video URL/file are required.' });
     return;
   }
+  const safePrimeUrl = primeVideoUrl ? sanitizeSafeUrl(primeVideoUrl) : null;
 
   const parsedTags = Array.isArray(tags)
     ? tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean)
@@ -935,12 +2132,13 @@ app.post('/api/videos', (req, res) => {
   const finalVisibility: VideoRecord['visibility'] =
     visibility === 'private' || visibility === 'unlisted' ? visibility : 'published';
 
-  let resolvedThumbUrl = (thumbnailUrl ?? '').trim();
+  let resolvedThumbUrl = thumbnailUrl ? sanitizeSafeUrl(thumbnailUrl) ?? '' : '';
   if (!resolvedThumbUrl && cleanVideoUrl.startsWith('/uploads/')) {
     const filePart = path.basename(cleanVideoUrl);
     const stem = filePart.replace(/(_hd|_prime)?\.[^.]+$/, '');
     const autoThumbName = `${stem}_thumb.jpg`;
-    if (fs.existsSync(path.join(UPLOADS_DIR, autoThumbName))) {
+    const thumbFullPath = path.resolve(UPLOADS_DIR, autoThumbName);
+    if (thumbFullPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(thumbFullPath)) {
       resolvedThumbUrl = `/uploads/${autoThumbName}`;
     }
   }
@@ -951,9 +2149,7 @@ app.post('/api/videos', (req, res) => {
     title: cleanTitle.slice(0, 140),
     description: (description ?? '').trim().slice(0, 2000),
     videoUrl: cleanVideoUrl,
-    ...(typeof primeVideoUrl === 'string' && primeVideoUrl.trim()
-      ? { primeVideoUrl: primeVideoUrl.trim() }
-      : {}),
+    ...(safePrimeUrl ? { primeVideoUrl: safePrimeUrl } : {}),
     ...(typeof qualityStatus === 'string' && qualityStatus.trim()
       ? { qualityStatus: qualityStatus.trim() }
       : {}),
@@ -967,11 +2163,55 @@ app.post('/api/videos', (req, res) => {
     visibility: finalVisibility,
     views: 0,
     likedBy: [],
+    copyrightStatus: 'checking',
     createdAt: new Date().toISOString(),
   };
 
   store.db.videos.unshift(newVideo);
   store.save();
+
+  // Run Fair 50% Video Similarity Copyright Check (~10 Seconds)
+  setTimeout(() => {
+    try {
+      const liveVid = store.db.videos.find((v) => v.id === newVideo.id);
+      if (!liveVid) return;
+      const sim = store.checkCopyrightSimilarity(liveVid);
+      const isClaimed = sim.overallMatchPercent > 50;
+      liveVid.copyrightStatus = isClaimed ? 'copyrighted' : 'passed';
+      liveVid.copyrightDetails = {
+        visualMatchPercent: sim.visualMatchPercent,
+        audioMatchPercent: sim.audioMatchPercent,
+        overallMatchPercent: sim.overallMatchPercent,
+        matchedVideoId: sim.matchedVideo?.id,
+        matchedVideoTitle: sim.matchedVideo?.title,
+        matchedChannelName: sim.matchedVideo
+          ? store.db.users.find((u) => u.id === sim.matchedVideo?.channelId)?.name
+          : undefined,
+        songMatched: sim.songMatched,
+        monetizationEnabled: sim.monetizationEnabled,
+        checkedAt: new Date().toISOString(),
+      };
+
+      if (isClaimed) {
+        store.addNotification({
+          userId: liveVid.channelId,
+          kind: 'copyright_alert',
+          title: 'Copyright Claim Detected (~10s Check)',
+          message: `Your video "${liveVid.title}" matches ${sim.overallMatchPercent}% content (exceeding 50%) with "${sim.matchedVideo?.title || 'an existing video'}". Monetization disabled.`,
+          targetVideoId: liveVid.id,
+        });
+      }
+
+      store.save();
+      broadcastGlobal('video:copyright_updated', {
+        videoId: liveVid.id,
+        copyrightStatus: liveVid.copyrightStatus,
+        copyrightDetails: liveVid.copyrightDetails,
+      });
+    } catch (err) {
+      console.error('Copyright check error:', err);
+    }
+  }, 9000);
 
   const enriched = enrichVideo(newVideo, user.id);
   if (finalVisibility === 'published') {
@@ -1025,8 +2265,9 @@ app.delete('/api/videos/:id', (req, res) => {
 });
 
 app.post('/api/videos/:id/view', (req, res) => {
+  const currentUser = getAuthUser(req);
   const video = store.db.videos.find((v) => v.id === req.params.id);
-  if (!video) {
+  if (!video || (video.visibility === 'private' && video.channelId !== currentUser?.id)) {
     res.status(404).json({ error: 'Video not found.' });
     return;
   }
@@ -1111,6 +2352,12 @@ app.post('/api/videos/:id/save', (req, res) => {
 });
 
 app.get('/api/videos/:id/comments', (req, res) => {
+  const currentUser = getAuthUser(req);
+  const video = store.db.videos.find((v) => v.id === req.params.id);
+  if (!video || (video.visibility === 'private' && video.channelId !== currentUser?.id)) {
+    res.status(404).json({ error: 'Video not found.' });
+    return;
+  }
   const items = store.db.comments
     .filter((c) => c.targetType === 'video' && c.targetId === req.params.id)
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
@@ -1119,8 +2366,9 @@ app.get('/api/videos/:id/comments', (req, res) => {
       return {
         ...c,
         userName: author?.name ?? 'User',
-        userHandle: author?.handle ?? 'user',
-        userAvatar: author?.avatarUrl ?? '/api/artwork/avatar-om',
+        userHandle: (author?.handle ?? 'user').replace(/@+/g, ''),
+        userAvatar: author?.avatarUrl ?? '',
+        userVerified: store.isUserVerified(author),
       };
     });
   res.json({ comments: items });
@@ -1130,7 +2378,7 @@ app.post('/api/videos/:id/comments', (req, res) => {
   const user = requireAuth(req, res);
   if (!user) return;
   const video = store.db.videos.find((v) => v.id === req.params.id);
-  if (!video) {
+  if (!video || (video.visibility === 'private' && video.channelId !== user.id)) {
     res.status(404).json({ error: 'Video not found.' });
     return;
   }
@@ -1155,6 +2403,7 @@ app.post('/api/videos/:id/comments', (req, res) => {
       userName: user.name,
       userHandle: user.handle,
       userAvatar: user.avatarUrl,
+      userVerified: store.isUserVerified(user),
     },
   });
 });
@@ -1309,12 +2558,13 @@ app.post('/api/posts', (req, res) => {
     }
   }
 
+  const safePostImage = finalType === 'image' && imageUrl ? sanitizeSafeUrl(imageUrl) ?? undefined : undefined;
   const newPost: PostRecord = {
     id: `post_${crypto.randomBytes(6).toString('hex')}`,
     channelId: user.id,
     postType: finalType,
     content: cleanContent.slice(0, 2000),
-    imageUrl: finalType === 'image' && imageUrl ? imageUrl.trim() : undefined,
+    imageUrl: safePostImage,
     attachedVideoId: finalType === 'video' && attachedVideoId ? attachedVideoId : undefined,
     pollOptions: mappedOptions,
     correctOptionId,
@@ -1384,8 +2634,9 @@ app.get('/api/posts/:id/comments', (req, res) => {
       return {
         ...c,
         userName: author?.name ?? 'User',
-        userHandle: author?.handle ?? 'user',
-        userAvatar: author?.avatarUrl ?? '/api/artwork/avatar-om',
+        userHandle: (author?.handle ?? 'user').replace(/@+/g, ''),
+        userAvatar: author?.avatarUrl ?? '',
+        userVerified: store.isUserVerified(author),
       };
     });
   res.json({ comments: items });
@@ -1420,6 +2671,7 @@ app.post('/api/posts/:id/comments', (req, res) => {
       userName: user.name,
       userHandle: user.handle,
       userAvatar: user.avatarUrl,
+      userVerified: store.isUserVerified(user),
     },
   });
 });
@@ -1480,13 +2732,17 @@ app.post('/api/streams', (req, res) => {
     }
   }
 
+  const safeThumb =
+    (thumbnailUrl ? sanitizeSafeUrl(thumbnailUrl) : null) ||
+    user.bannerUrl ||
+    '/api/artwork/thumb-coding';
   const stream: LiveStreamRecord = {
     id: `live_${crypto.randomBytes(6).toString('hex')}`,
     channelId: user.id,
     title: cleanTitle.slice(0, 140),
     description: (description ?? '').trim().slice(0, 1000),
     category: (category ?? 'Live').trim() || 'Live',
-    thumbnailUrl: (thumbnailUrl ?? '').trim() || user.bannerUrl || '/api/artwork/thumb-coding',
+    thumbnailUrl: safeThumb,
     isLive: true,
     startedAt: new Date().toISOString(),
   };
@@ -1523,13 +2779,14 @@ app.post('/api/streams/:id/end', (req, res) => {
   latestFrames.delete(stream.id);
 
   let publishedVod = null;
-  if (publishVod && recordingUrl) {
+  const safeRecordingUrl = recordingUrl ? sanitizeSafeUrl(recordingUrl) : null;
+  if (publishVod && safeRecordingUrl) {
     const vod: VideoRecord = {
       id: `vid_${crypto.randomBytes(6).toString('hex')}`,
       channelId: user.id,
       title: `${stream.title} (Live Replay)`,
       description: stream.description || 'Recorded live broadcast on ZetFlix.',
-      videoUrl: recordingUrl,
+      videoUrl: safeRecordingUrl,
       thumbnailUrl: stream.thumbnailUrl,
       duration: duration || '02:00',
       category: stream.category,
@@ -1556,7 +2813,14 @@ app.post('/api/streams/:id/end', (req, res) => {
 app.get('/api/streams/:id/chat', (req, res) => {
   const messages = store.db.liveChat
     .filter((m) => m.streamId === req.params.id)
-    .slice(-100);
+    .slice(-100)
+    .map((m) => {
+      const author = store.db.users.find((u) => u.id === m.userId);
+      return {
+        ...m,
+        userVerified: store.isUserVerified(author),
+      };
+    });
   res.json({ messages });
 });
 
@@ -1592,6 +2856,11 @@ app.post('/api/history', (req, res) => {
   const { videoId } = req.body as { videoId?: string };
   if (!videoId) {
     res.status(400).json({ error: 'videoId is required.' });
+    return;
+  }
+  const targetVideo = store.db.videos.find((v) => v.id === videoId);
+  if (!targetVideo || (targetVideo.visibility === 'private' && targetVideo.channelId !== user.id)) {
+    res.status(404).json({ error: 'Video not found.' });
     return;
   }
   store.db.history = store.db.history.filter(
@@ -1762,10 +3031,19 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.use((req, _res, next) => {
+      if (req.method === 'GET' && (req.path === '/admin' || req.path === '/admin/')) {
+        req.url = '/admin.html';
+      }
+      next();
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
+    app.get(['/admin', '/admin/*', '/admin.html'], (_req, res) => {
+      res.sendFile(path.join(distDir, 'admin.html'));
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
