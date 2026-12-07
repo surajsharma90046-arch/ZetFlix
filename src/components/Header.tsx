@@ -7,7 +7,6 @@ import {
   CheckCheck,
   ChevronRight,
   Clock,
-  CreditCard,
   Film,
   Globe,
   Laptop,
@@ -30,6 +29,7 @@ import {
 import type { ActiveView, AuthUser, NotificationItem, UserSettings } from '../types';
 import type { AccountPanelType } from './AccountPanelsModal';
 import { formatRelativeTime } from '../lib/format';
+import { ZETFLIX_LOGO_URL } from '../lib/branding';
 import { MediaImage } from './MediaImage';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -50,6 +50,7 @@ interface HeaderProps {
   onOpenCreate: (tab: 'video' | 'short' | 'live' | 'post') => void;
   onOpenAuth: () => void;
   onOpenSwitchAccount: () => void;
+  onOpenStudio?: () => void;
   onOpenPaymentModal?: () => void;
   onLogout: () => void;
   onSelectNotification: (item: NotificationItem) => void;
@@ -74,6 +75,7 @@ export function Header({
   onOpenCreate,
   onOpenAuth,
   onOpenSwitchAccount,
+  onOpenStudio,
   onOpenPaymentModal,
   onLogout,
   onSelectNotification,
@@ -176,7 +178,7 @@ export function Header({
             className="flex items-center gap-2 text-left whitespace-nowrap shrink-0 cursor-pointer"
           >
             <img
-              src="/assets/aistudio/____________________________5d86204f.png"
+              src={ZETFLIX_LOGO_URL}
               alt="ZetFlix logo"
               className="w-8 h-8 rounded-lg object-cover shrink-0"
             />
@@ -557,6 +559,27 @@ export function Header({
                         </span>
                         <ChevronRight className="w-4 h-4 text-neutral-500" />
                       </button>
+                      {onOpenStudio && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            onOpenStudio();
+                          }}
+                          className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-sm font-semibold text-white hover:bg-white/10 text-left cursor-pointer"
+                        >
+                          <span className="flex items-center gap-3">
+                            <img
+                              src={ZETFLIX_LOGO_URL}
+                              alt=""
+                              aria-hidden="true"
+                              className="w-4 h-4 rounded object-cover shrink-0"
+                            />
+                            <span>ZetFlix Studio</span>
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-neutral-500" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {

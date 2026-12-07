@@ -29,6 +29,7 @@ interface VideoWatchModalProps {
   currentUser: AuthUser | null;
   activeSettings: UserSettings;
   hideBackButton?: boolean;
+  hasSidebarOffset?: boolean;
   onUpdateSettings: (patch: Partial<UserSettings>) => Promise<void>;
   onRequireSubscription: () => void;
   onClose: () => void;
@@ -48,6 +49,7 @@ export function VideoWatchModal({
   currentUser,
   activeSettings,
   hideBackButton = false,
+  hasSidebarOffset = true,
   onUpdateSettings,
   onRequireSubscription,
   onClose,
@@ -139,7 +141,11 @@ export function VideoWatchModal({
   };
 
   return (
-    <div className="fixed inset-x-0 top-0 bottom-0 pb-[env(safe-area-inset-bottom)] md:top-14 md:left-[76px] z-40 bg-[#0f0f0f] overflow-y-auto">
+    <div
+      className={`fixed inset-x-0 top-0 bottom-0 pb-[env(safe-area-inset-bottom)] z-[45] bg-[#0f0f0f] overflow-y-auto ${
+        hasSidebarOffset ? 'md:top-14 md:left-[76px]' : ''
+      }`}
+    >
       <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-4">
         {!hideBackButton && (
           <button

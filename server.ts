@@ -28,7 +28,7 @@ const httpServer = http.createServer(app);
 httpServer.requestTimeout = 15 * 60 * 1000;
 httpServer.headersTimeout = 65_000;
 
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const SESSION_COOKIE_NAME = 'zf_session';
 
 app.use((req, res, next) => {
@@ -695,6 +695,15 @@ app.get('/api/auth/me', (req, res) => {
   clearLegacyLockCookie(res);
   const user = getAuthUser(req);
   const currentToken = user ? extractSessionToken(req) : null;
+  if (user && currentToken) {
+    const tokenHash = hashSessionToken(currentToken);
+    const session = store.db.sessions.find((s) => s.tokenHash === tokenHash);
+    if (session) {
+      session.expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+      store.save();
+    }
+    setSessionCookie(res, currentToken);
+  }
   res.json({
     user: user ? store.sanitizeAuthUser(user) : null,
     sessionToken: currentToken,
@@ -3026,6 +3035,11 @@ app.get('/api/search', (req, res) => {
 // VITE DEV MIDDLEWARE OR PRODUCTION STATIC SERVING
 // ============================================================================
 async function startServer() {
+  app.get('/admin-sw.js', (_req, res, next) => {
+    res.setHeader('Service-Worker-Allowed', '/admin');
+    next();
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -3034,6 +3048,11 @@ async function startServer() {
     app.use((req, _res, next) => {
       if (req.method === 'GET' && (req.path === '/admin' || req.path === '/admin/')) {
         req.url = '/admin.html';
+      } else if (
+        req.method === 'GET' &&
+        (req.path === '/admin-panel' || req.path === '/admin-panel/')
+      ) {
+        req.url = '/admin-panel.html';
       }
       next();
     });
@@ -3043,6 +3062,9 @@ async function startServer() {
     app.use(express.static(distDir));
     app.get(['/admin', '/admin/*', '/admin.html'], (_req, res) => {
       res.sendFile(path.join(distDir, 'admin.html'));
+    });
+    app.get(['/admin-panel', '/admin-panel/*', '/admin-panel.html'], (_req, res) => {
+      res.sendFile(path.join(distDir, 'admin-panel.html'));
     });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

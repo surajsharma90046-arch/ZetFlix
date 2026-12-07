@@ -1046,7 +1046,7 @@ export function CreateStudioModal({
 
   return (
     <div
-      className={`fixed inset-x-0 top-0 bottom-0 pb-[env(safe-area-inset-bottom)] z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm ${outerPadClass}`}
+      className={`fixed inset-x-0 top-0 bottom-0 pb-[env(safe-area-inset-bottom)] z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm ${outerPadClass}`}
     >
       <div className={`bg-[#0f0f0f] text-white overflow-hidden flex flex-col ${shellClass}`}>
         {/* ================================================================

@@ -159,7 +159,7 @@ export function SwitchAccountModal({
   const canPublishNewAccount = isUniqueNameEntered && !creating && !uploadingAvatar && !checkingName;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
       <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/10 p-5 shadow-2xl max-h-[90vh] overflow-y-auto space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -213,7 +213,7 @@ export function SwitchAccountModal({
                     type="button"
                     disabled={Boolean(switchingId)}
                     onClick={() => handleSelectAccount(acc)}
-                    className={`w-full p-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+                    className={`w-full min-h-[56px] p-3 rounded-xl border flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
                       isActive
                         ? 'bg-white/10 border-white/25'
                         : 'bg-[#0f0f0f] hover:bg-white/5 border-white/10'
@@ -264,7 +264,7 @@ export function SwitchAccountModal({
               setError('');
               setShowCreateForm(true);
             }}
-            className="w-full py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Create New Account (Same Gmail)</span>
@@ -417,7 +417,7 @@ export function SwitchAccountModal({
             <button
               type="submit"
               disabled={!canPublishNewAccount}
-              className={`w-full py-2.5 rounded-lg text-xs font-bold transition-colors ${
+              className={`w-full min-h-[44px] py-2.5 rounded-lg text-xs font-bold transition-colors ${
                 canPublishNewAccount
                   ? 'bg-red-600 hover:bg-red-500 text-white cursor-pointer shadow-lg'
                   : 'bg-white text-black opacity-90 cursor-not-allowed'
@@ -435,7 +435,7 @@ export function SwitchAccountModal({
               onClose();
               onLogout();
             }}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#242424] hover:bg-[#2f2f2f] text-neutral-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-[#242424] hover:bg-[#2f2f2f] text-neutral-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <LogOut className="w-4 h-4 text-red-400" />
             <span>Logout to sign in with another Gmail</span>

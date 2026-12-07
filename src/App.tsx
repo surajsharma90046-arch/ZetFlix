@@ -29,9 +29,12 @@ import { SwitchAccountModal } from './components/SwitchAccountModal';
 import { PaymentModal } from './components/PaymentModal';
 import { detectHardwareMobileOrTablet } from './lib/deviceMedia';
 import { hasActiveSubscription } from './lib/subscription';
+import type { AppPanelId } from './lib/branding';
+import { ZetFlixStudioPanel } from './components/ZetFlixStudioPanel';
 import { useFirebase } from './contexts/FirebaseContext';
 
 const GUEST_SETTINGS_KEY = 'zetflix_guest_settings';
+const EXPLICIT_LOGOUT_KEY = 'zetflix_explicit_logout';
 
 const DEFAULT_SETTINGS: UserSettings = {
   autoplay: true,
@@ -67,17 +70,30 @@ function loadGuestSettings(): UserSettings {
 
 export default function App() {
   const {
+    firebaseUser,
+    firebaseReady,
     logoutFirebase,
     syncSettingsToFirestore,
     syncVideoToFirestore,
     syncWatchHistoryToFirestore,
   } = useFirebase();
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [initialAuthChecked, setInitialAuthChecked] = useState(false);
   const [guestSettings, setGuestSettings] = useState<UserSettings>(loadGuestSettings);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [switchAccountOpen, setSwitchAccountOpen] = useState(false);
   const [accountPanel, setAccountPanel] = useState<AccountPanelType>(null);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+
+  const [activePanel, setActivePanel] = useState<AppPanelId>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('panel');
+      if (p === 'studio' || p === 'zetflix') return p;
+    } catch {
+      // Ignore URL search read error
+    }
+    return 'zetflix';
+  });
 
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [viewHistory, setViewHistory] = useState<
@@ -125,6 +141,7 @@ export default function App() {
   const pushedDepthRef = useRef(0);
   const suppressPopCountRef = useRef(0);
   const loadSeqRef = useRef(0);
+  const restoringFirebaseRef = useRef(false);
 
   const activeSettings = user ? user.settings : guestSettings;
   const hasSubscription = hasActiveSubscription(activeSettings);
@@ -148,6 +165,13 @@ export default function App() {
       ]);
       if (seq !== loadSeqRef.current) return;
       setUser(meRes.user);
+      if (meRes.user) {
+        try {
+          localStorage.removeItem(EXPLICIT_LOGOUT_KEY);
+        } catch {
+          // Ignore storage error
+        }
+      }
       if (meRes.sessionToken) {
         setStoredToken(meRes.sessionToken);
       } else if (!meRes.user) {
@@ -237,12 +261,43 @@ export default function App() {
       });
     } catch {
       // Initial load error handled cleanly
+    } finally {
+      if (seq === loadSeqRef.current) {
+        setInitialAuthChecked(true);
+      }
     }
   }, []);
 
   useEffect(() => {
     loadAllData();
   }, [loadAllData]);
+
+  // Persistent one-time device login: silently restore session via Firebase Auth if backend session expired
+  useEffect(() => {
+    if (!initialAuthChecked || !firebaseReady || !firebaseUser || user || restoringFirebaseRef.current) {
+      return;
+    }
+    try {
+      if (localStorage.getItem(EXPLICIT_LOGOUT_KEY) === '1') return;
+    } catch {
+      // Ignore storage restriction
+    }
+    restoringFirebaseRef.current = true;
+    firebaseUser
+      .getIdToken()
+      .then((idToken) => api.firebaseSignIn(idToken))
+      .then(async (res) => {
+        setStoredToken(res.token);
+        setUser(res.user);
+        await loadAllData();
+      })
+      .catch(() => {
+        // Silent restore skipped if token refresh failed
+      })
+      .finally(() => {
+        restoringFirebaseRef.current = false;
+      });
+  }, [initialAuthChecked, firebaseReady, firebaseUser, user, loadAllData]);
 
   // Multi-device OS & Viewport detection (Windows, MacBook, Android, iOS, Tablet)
   useEffect(() => {
@@ -678,7 +733,9 @@ export default function App() {
 
   // Keep document.title synchronized so Mobile & Tablet system View (Recents/Overview) shows the current screen
   useEffect(() => {
-    if (watchingVideo) {
+    if (activePanel === 'studio') {
+      document.title = user ? `${user.name} Studio — ZetFlix Studio` : 'ZetFlix Studio';
+    } else if (watchingVideo) {
       document.title = `${watchingVideo.title} — ZetFlix`;
     } else if (activeView === 'channel' && activeChannelId) {
       const ch = channels.find((c) => c.id === activeChannelId);
@@ -698,7 +755,7 @@ export default function App() {
     } else {
       document.title = 'ZetFlix — Adaptive Desktop, Android, iOS & Tablet Streaming';
     }
-  }, [watchingVideo, activeView, activeChannelId, activeLiveStream, searchQuery, channels, user]);
+  }, [activePanel, watchingVideo, activeView, activeChannelId, activeLiveStream, searchQuery, channels, user]);
 
   const openAuthIfAllowed = () => {
     if (user) {
@@ -957,6 +1014,11 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    try {
+      localStorage.setItem(EXPLICIT_LOGOUT_KEY, '1');
+    } catch {
+      // Ignore storage error
+    }
     await api.logout().catch(() => {});
     await logoutFirebase().catch(() => {});
     setStoredToken(null);
@@ -1033,52 +1095,86 @@ export default function App() {
       ? 'max-w-[860px] mx-auto'
       : 'max-w-[1440px] mx-auto';
 
+  const handleSwitchPanel = (panel: AppPanelId) => {
+    setActivePanel(panel);
+    setWatchingVideo(null);
+    void loadAllData();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className="min-h-screen bg-[#0f0f0f] text-white">
-      <Header
-        user={user}
-        location={activeSettings.location}
-        searchQuery={searchQuery}
-        deviceMode={activeSettings.interfaceMode}
-        detectedLabel={detectedDeviceLabel}
-        notifications={displayNotifications}
-        onCycleDeviceMode={handleCycleDeviceMode}
-        onSearchChange={setSearchQuery}
-        onExecuteSearch={handleExecuteSearch}
-        onNavigate={handleNavigate}
-        onOpenPanel={handleOpenPanel}
-        onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-        onOpenCreate={handleOpenCreate}
-        onOpenAuth={openAuthIfAllowed}
-        onOpenSwitchAccount={() => setSwitchAccountOpen(true)}
-        onOpenPaymentModal={() => setPaymentModalOpen(true)}
-        onLogout={handleLogout}
-        onSelectNotification={handleSelectNotification}
-        onMarkAllNotificationsRead={() =>
-          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-        }
-        onToast={showToast}
-      />
+      {activePanel === 'studio' && (
+        <ZetFlixStudioPanel
+          user={user}
+          myVideos={myVideos}
+          posts={posts}
+          streams={streams}
+          onOpenAuth={openAuthIfAllowed}
+          onOpenCreate={(tab) => handleOpenCreate(tab)}
+          onWatchVideo={handleWatchVideo}
+          onWatchShort={(s) => handleWatchVideo(s)}
+          onOpenPaymentModal={() => setPaymentModalOpen(true)}
+          onOpenChannel={(channelId) => {
+            setActivePanel('zetflix');
+            handleOpenChannel(channelId);
+          }}
+          onBackToZetFlix={() => handleSwitchPanel('zetflix')}
+          onDataMutated={() => {
+            setChannelRefreshKey((k) => k + 1);
+            void loadAllData();
+          }}
+          onToast={showToast}
+        />
+      )}
 
-      <SidebarAndNav
-        activeView={activeView}
-        collapsed={sidebarCollapsed}
-        deviceMode={activeSettings.interfaceMode}
-        onNavigate={handleNavigate}
-        onOpenShorts={() => {
-          setActiveShortIndex(0);
-          setShortsOpenMode('player');
-          handleNavigate('shorts');
-        }}
-        onOpenCreate={() => handleOpenCreate('video')}
-      />
+      {activePanel === 'zetflix' && (
+        <>
+          <Header
+            user={user}
+            location={activeSettings.location}
+            searchQuery={searchQuery}
+            deviceMode={activeSettings.interfaceMode}
+            detectedLabel={detectedDeviceLabel}
+            notifications={displayNotifications}
+            onCycleDeviceMode={handleCycleDeviceMode}
+            onSearchChange={setSearchQuery}
+            onExecuteSearch={handleExecuteSearch}
+            onNavigate={handleNavigate}
+            onOpenPanel={handleOpenPanel}
+            onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
+            onOpenCreate={handleOpenCreate}
+            onOpenAuth={openAuthIfAllowed}
+            onOpenSwitchAccount={() => setSwitchAccountOpen(true)}
+            onOpenPaymentModal={() => setPaymentModalOpen(true)}
+            onOpenStudio={() => handleSwitchPanel('studio')}
+            onLogout={handleLogout}
+            onSelectNotification={handleSelectNotification}
+            onMarkAllNotificationsRead={() =>
+              setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+            }
+            onToast={showToast}
+          />
 
-      <main
-        className={`pt-14 pb-20 md:pb-10 transition-all ${
-          isForcedMobile ? '' : sidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-56'
-        }`}
-      >
-        <div className={`${previewFrameClass} px-4 sm:px-6 py-4`}>
+          <SidebarAndNav
+            activeView={activeView}
+            collapsed={sidebarCollapsed}
+            deviceMode={activeSettings.interfaceMode}
+            onNavigate={handleNavigate}
+            onOpenShorts={() => {
+              setActiveShortIndex(0);
+              setShortsOpenMode('player');
+              handleNavigate('shorts');
+            }}
+            onOpenCreate={() => handleOpenCreate('video')}
+          />
+
+          <main
+            className={`pt-14 pb-20 md:pb-10 transition-all ${
+              isForcedMobile ? '' : sidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-56'
+            }`}
+          >
+            <div className={`${previewFrameClass} px-4 sm:px-6 py-4`}>
           {activeView === 'home' && (
             <HomeFeedView
               videos={videos}
@@ -1254,6 +1350,7 @@ export default function App() {
                 onOpenCreate={(tab) => handleOpenCreate(tab || 'video')}
                 onOpenSwitchAccount={() => setSwitchAccountOpen(true)}
                 onOpenPaymentModal={() => setPaymentModalOpen(true)}
+                onOpenStudio={() => handleSwitchPanel('studio')}
                 onLogout={handleLogout}
                 onUserUpdated={(updated) => {
                   setUser(updated);
@@ -1274,6 +1371,7 @@ export default function App() {
                 onLogout={handleLogout}
                 onOpenCreate={(tab) => handleOpenCreate(tab || 'video')}
                 onOpenSettings={() => handleNavigate('settings')}
+                onOpenStudio={() => handleSwitchPanel('studio')}
                 onOpenPanel={handleOpenPanel}
                 onOpenChannel={handleOpenChannel}
                 onWatchVideo={handleWatchVideo}
@@ -1343,6 +1441,8 @@ export default function App() {
           onToast={showToast}
         />
       )}
+        </>
+      )}
 
       <VideoWatchModal
         video={watchingVideo}
@@ -1350,6 +1450,7 @@ export default function App() {
         currentUser={user}
         activeSettings={activeSettings}
         hideBackButton={isMobileOrTablet}
+        hasSidebarOffset={activePanel === 'zetflix' && !isForcedMobile}
         onUpdateSettings={handleUpdateSettings}
         onRequireSubscription={() => setPaymentModalOpen(true)}
         onClose={() => setWatchingVideo(null)}
@@ -1394,6 +1495,7 @@ export default function App() {
         }}
         onStreamStarted={(stream) => {
           setStreams((prev) => [stream, ...prev.filter((s) => s.id !== stream.id)]);
+          setActivePanel('zetflix');
           setActiveLiveStream(stream);
           handleNavigate('live');
         }}

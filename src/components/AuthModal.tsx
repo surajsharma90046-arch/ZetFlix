@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
 import type { AuthUser } from '../types';
 import { api, ApiError, setStoredToken } from '../lib/api';
+import { ZETFLIX_LOGO_URL } from '../lib/branding';
 import { useFirebase } from '../contexts/FirebaseContext';
 
 interface AuthModalProps {
@@ -47,6 +48,11 @@ export function AuthModal({
       const { idToken } = await signInWithGoogle();
       const res = await api.firebaseSignIn(idToken, replaceGoogleAccount);
       setStoredToken(res.token);
+      try {
+        localStorage.removeItem('zetflix_explicit_logout');
+      } catch {
+        // Ignore storage error
+      }
       await syncAccountToFirestore(res.user).catch(() => {});
       onAuthenticated(res.user);
       if (res.replacedPrevious) {
@@ -79,6 +85,11 @@ export function AuthModal({
           ...(needsReplaceVerify && existingPassword ? { existingPassword } : {}),
         });
         setStoredToken(res.token);
+        try {
+          localStorage.removeItem('zetflix_explicit_logout');
+        } catch {
+          // Ignore storage error
+        }
         onAuthenticated(res.user);
         onToast(
           res.replacedPrevious
@@ -88,6 +99,11 @@ export function AuthModal({
       } else {
         const res = await api.login({ identifier: targetEmail, password });
         setStoredToken(res.token);
+        try {
+          localStorage.removeItem('zetflix_explicit_logout');
+        } catch {
+          // Ignore storage error
+        }
         onAuthenticated(res.user);
         onToast(`Logged in as ${res.user.name}`);
       }
@@ -106,12 +122,12 @@ export function AuthModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
       <div className="w-full max-w-md rounded-2xl bg-[#181818] border border-white/10 p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2.5">
             <img
-              src="/assets/aistudio/____________________________5d86204f.png"
+              src={ZETFLIX_LOGO_URL}
               alt="ZetFlix logo"
               className="w-8 h-8 rounded-lg object-cover shrink-0"
             />

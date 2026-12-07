@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BadgeCheck,
   Captions,
   Check,
   ChevronLeft,
@@ -13,7 +12,6 @@ import {
   Pause,
   Play,
   Settings,
-  SkipForward,
   Sliders,
   Volume2,
   VolumeX,
@@ -110,8 +108,6 @@ export function VideoPlaybackEngine({
   const [sleepRemainingSecs, setSleepRemainingSecs] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSubmenu, setSettingsSubmenu] = useState<'root' | 'speed' | 'quality' | 'sleep'>('root');
-  const [adActive, setAdActive] = useState(() => !hasSubscription && !isShort);
-  const [adCountdown, setAdCountdown] = useState(5);
 
   useEffect(() => {
     setLocalMuted(muted);
@@ -150,34 +146,14 @@ export function VideoPlaybackEngine({
 
   useEffect(() => {
     setCurrentTime(0);
+    setDuration(0);
     setSettingsOpen(false);
     setSettingsSubmenu('root');
-    if (!hasSubscription && !isShort) {
-      setAdActive(true);
-      setAdCountdown(5);
-    } else {
-      setAdActive(false);
-    }
-  }, [effectiveSrc, hasSubscription, isShort]);
-
-  // Countdown timer for skippable pre-roll ad (non-subscribers only)
-  useEffect(() => {
-    if (!adActive) return;
-    if (adCountdown <= 0) return;
-    const t = window.setTimeout(() => {
-      setAdCountdown((c) => Math.max(0, c - 1));
-    }, 1000);
-    return () => window.clearTimeout(t);
-  }, [adActive, adCountdown]);
+  }, [effectiveSrc]);
 
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    if (adActive) {
-      el.pause();
-      setPlaying(false);
-      return;
-    }
     if (!autoPlay) return;
     el.muted = localMuted;
     const playPromise = el.play();
@@ -190,7 +166,7 @@ export function VideoPlaybackEngine({
         }
       });
     }
-  }, [effectiveSrc, autoPlay, adActive]);
+  }, [effectiveSrc, autoPlay]);
 
   // Keep video playbackRate & volume synced
   useEffect(() => {
@@ -406,7 +382,9 @@ export function VideoPlaybackEngine({
         style={qualityFilterStyle}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => {
+          setCurrentTime(e.currentTarget.currentTime);
+        }}
         onLoadedMetadata={(e) => {
           setDuration(e.currentTarget.duration || 0);
           try {
@@ -419,54 +397,6 @@ export function VideoPlaybackEngine({
         onClick={togglePlay}
         className={`w-full h-full cursor-pointer ${isShort ? 'object-cover' : 'object-contain'}`}
       />
-
-      {/* Pre-Roll Ad Overlay (Shown ONLY when user has NO active subscription) */}
-      {adActive && !hasSubscription && !isShort && (
-        <div className="absolute inset-0 z-30 bg-gradient-to-br from-[#0e1726] via-[#131318] to-[#1f1014] flex flex-col justify-between p-4 sm:p-6">
-          <div className="flex items-center justify-between gap-2">
-            <span className="px-2.5 py-1 rounded bg-amber-400 text-black text-[11px] font-extrabold uppercase tracking-wider">
-              Sponsored Ad · {adCountdown > 0 ? `Skip in ${adCountdown}s` : 'Ready to skip'}
-            </span>
-            {onRequireSubscription && (
-              <button
-                type="button"
-                onClick={onRequireSubscription}
-                className="px-3.5 py-1.5 rounded-full bg-sky-500 hover:bg-sky-400 text-black text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <BadgeCheck className="w-3.5 h-3.5" />
-                <span>Go Ad-Free & Get Blue Tick</span>
-              </button>
-            )}
-          </div>
-
-          <div className="max-w-md mx-auto text-center space-y-2.5 my-auto">
-            <div className="w-12 h-12 rounded-2xl bg-sky-500/20 border border-sky-400/40 text-sky-400 flex items-center justify-center mx-auto">
-              <BadgeCheck className="w-6 h-6" />
-            </div>
-            <h3 className="text-base sm:text-lg font-bold text-white">
-              Watch Ad-Free with ZetFlix Membership
-            </h3>
-            <p className="text-xs text-neutral-300 leading-relaxed">
-              Get your verified ZetFlix Blue Tick and zero ads across all videos & home feed for the full duration of your plan.
-            </p>
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] text-neutral-400">
-              Video starts right after this ad
-            </span>
-            <button
-              type="button"
-              disabled={adCountdown > 0}
-              onClick={() => setAdActive(false)}
-              className="px-4 py-2 rounded-full bg-white text-black hover:bg-neutral-200 disabled:bg-white/20 disabled:text-neutral-300 disabled:cursor-not-allowed text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>{adCountdown > 0 ? `Wait ${adCountdown}s` : 'Skip Ad'}</span>
-              <SkipForward className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Active Quality / Sleep / Boost Status Badge */}
       {!isShort && (sleepRemainingSecs !== null || localQuality === '1080p 60 Prime HD') && (

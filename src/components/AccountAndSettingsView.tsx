@@ -25,6 +25,7 @@ import {
 import type { AuthUser, HistoryItem, UserSettings, VideoItem } from '../types';
 import type { AccountPanelType } from './AccountPanelsModal';
 import { api } from '../lib/api';
+import { ZETFLIX_LOGO_URL } from '../lib/branding';
 import { getDeviceMediaInfo, openDeviceImagePicker } from '../lib/deviceMedia';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
@@ -48,6 +49,7 @@ interface AccountViewProps {
   onLogout: () => void;
   onOpenCreate: (tab?: 'video' | 'short' | 'live' | 'post') => void;
   onOpenSettings: () => void;
+  onOpenStudio?: () => void;
   onOpenPanel: (panel: AccountPanelType) => void;
   onOpenChannel: (channelId: string) => void;
   onWatchVideo: (video: VideoItem) => void;
@@ -65,6 +67,7 @@ export function AccountView({
   onLogout,
   onOpenCreate,
   onOpenSettings,
+  onOpenStudio,
   onOpenPanel,
   onOpenChannel,
   onWatchVideo,
@@ -105,7 +108,11 @@ export function AccountView({
     return (
       <div className="max-w-2xl mx-auto space-y-5">
         <div className="py-12 px-6 text-center rounded-2xl bg-[#181818] border border-white/10">
-          <User className="w-12 h-12 text-neutral-400 mx-auto mb-3" />
+          <img
+            src={ZETFLIX_LOGO_URL}
+            alt="ZetFlix logo"
+            className="w-14 h-14 rounded-2xl object-cover mx-auto mb-3 shadow-lg shadow-red-600/20"
+          />
           <h1 className="text-xl font-bold text-white">Your ZetFlix Profile</h1>
           <p className="text-sm text-neutral-400 mt-1.5 mb-6">
             Login with your Gmail and password to receive your starter account, then edit your name, @handle, and channel profile right here.
@@ -220,8 +227,11 @@ export function AccountView({
             <button
               type="button"
               onClick={() => {
-                const studioUrl = `https://ai.studio/apps/a30e0ffa-2b2f-447a-a35c-2aeb65206cbc?email=${encodeURIComponent(user.email)}&name=${encodeURIComponent(user.name)}&channelId=${encodeURIComponent(user.id)}`;
-                window.open(studioUrl, '_blank');
+                if (onOpenStudio) {
+                  onOpenStudio();
+                } else {
+                  onOpenCreate('video');
+                }
               }}
               className="px-4 py-2 rounded-full bg-red-600 hover:bg-red-500 text-xs font-bold text-white whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer shadow-md shadow-red-600/30"
             >
@@ -595,7 +605,11 @@ export function AccountView({
         <button
           type="button"
           onClick={() => {
-            window.open('https://ai.studio/apps/a30e0ffa-2b2f-447a-a35c-2aeb65206cbc', '_blank');
+            if (onOpenStudio) {
+              onOpenStudio();
+            } else {
+              onOpenCreate('video');
+            }
           }}
           className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
         >

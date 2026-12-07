@@ -174,7 +174,7 @@ export function ShortsPlayerView({
 
   if (shorts.length === 0) {
     return (
-      <div className="fixed inset-0 z-40 bg-black flex flex-col items-center justify-center p-6 text-center">
+      <div className="fixed inset-0 z-[45] bg-black flex flex-col items-center justify-center p-6 text-center">
         <p className="text-white font-semibold mb-3">No Shorts published yet.</p>
         <button
           type="button"

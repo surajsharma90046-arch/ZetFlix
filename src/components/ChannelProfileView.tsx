@@ -31,6 +31,7 @@ import type {
   VideoItem,
 } from '../types';
 import { api } from '../lib/api';
+import { ZETFLIX_LOGO_URL } from '../lib/branding';
 import { getDeviceMediaInfo, openDeviceImagePicker } from '../lib/deviceMedia';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
@@ -61,6 +62,7 @@ interface ChannelProfileViewProps {
   onOpenCreate: (tab?: 'video' | 'short' | 'live' | 'post') => void;
   onOpenSwitchAccount?: () => void;
   onOpenPaymentModal?: () => void;
+  onOpenStudio?: () => void;
   onLogout?: () => void;
   onUserUpdated?: (user: AuthUser) => void;
   onVideoMutated: () => void;
@@ -84,6 +86,7 @@ export function ChannelProfileView({
   onOpenCreate,
   onOpenSwitchAccount,
   onOpenPaymentModal,
+  onOpenStudio,
   onLogout,
   onUserUpdated,
   onVideoMutated,
@@ -1155,13 +1158,13 @@ export function ChannelProfileView({
         </div>
       )}
 
-      {showAccountActions && isOwner && (onOpenPaymentModal || onOpenSwitchAccount || onLogout) && (
+      {showAccountActions && isOwner && (onOpenPaymentModal || onOpenStudio || onOpenSwitchAccount || onLogout) && (
         <section className="rounded-2xl bg-[#181818] border border-white/10 divide-y divide-white/10 overflow-hidden">
           {onOpenPaymentModal && (
             <button
               type="button"
               onClick={onOpenPaymentModal}
-              className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer bg-gradient-to-r from-sky-500/10 via-transparent to-transparent"
+              className="w-full min-h-[52px] px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer bg-gradient-to-r from-sky-500/10 via-transparent to-transparent"
             >
               <div>
                 <div className="flex items-center gap-3 text-sm font-bold text-sky-300">
@@ -1175,11 +1178,33 @@ export function ChannelProfileView({
               <ChevronRight className="w-4 h-4 text-sky-400 shrink-0" />
             </button>
           )}
+          {onOpenStudio && (
+            <button
+              type="button"
+              onClick={onOpenStudio}
+              className="w-full min-h-[52px] px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer bg-gradient-to-r from-red-600/10 via-transparent to-transparent"
+            >
+              <div>
+                <div className="flex items-center gap-3 text-sm font-bold text-white">
+                  <img
+                    src={ZETFLIX_LOGO_URL}
+                    alt="ZetFlix Studio"
+                    className="w-4 h-4 rounded object-cover shrink-0"
+                  />
+                  <span>ZetFlix Studio</span>
+                </div>
+                <p className="text-xs text-neutral-400 mt-0.5 pl-7">
+                  Manage videos, Shorts, analytics & earnings
+                </p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-red-400 shrink-0" />
+            </button>
+          )}
           {onOpenSwitchAccount && (
             <button
               type="button"
               onClick={onOpenSwitchAccount}
-              className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
+              className="w-full min-h-[52px] px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
             >
               <div>
                 <div className="flex items-center gap-3 text-sm font-semibold text-white">
@@ -1197,7 +1222,7 @@ export function ChannelProfileView({
             <button
               type="button"
               onClick={onLogout}
-              className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
+              className="w-full min-h-[52px] px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/5 cursor-pointer"
             >
               <span className="flex items-center gap-3 text-sm font-semibold text-red-400">
                 <LogOut className="w-4 h-4" />

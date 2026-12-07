@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BadgeCheck, Radio, Sparkles, Zap } from 'lucide-react';
+import { Radio, Zap } from 'lucide-react';
 import type { LiveStreamItem, PostItem, UserSettings, VideoItem } from '../types';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { MediaImage } from './MediaImage';
@@ -41,14 +41,12 @@ export function HomeFeedView({
   posts,
   activeCategory,
   deviceMode,
-  hasSubscription = false,
   onSelectCategory,
   onWatchVideo,
   onWatchShort,
   onWatchStream,
   onOpenChannel,
   onOpenPosts,
-  onOpenMemberships,
 }: HomeFeedViewProps) {
   const [visibleBlocks, setVisibleBlocks] = useState(2);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -262,12 +260,17 @@ export function HomeFeedView({
               </div>
             </section>
           )}
-          <div className="py-12 text-center rounded-2xl bg-[#181818] border border-white/10">
-            <p className="text-sm text-neutral-300">No published long videos in "{activeCategory}" yet.</p>
-            <p className="text-xs text-neutral-500 mt-1">
-              Use Create → Upload video to publish the first one.
-            </p>
-          </div>
+          {videos.length === 0 && shorts.length === 0 && activeLive.length === 0 ? (
+            <div className="py-16 text-center rounded-2xl bg-[#141414] border border-white/10">
+              <p className="text-sm font-medium text-neutral-300">
+                No videos or Shorts published yet.
+              </p>
+            </div>
+          ) : (
+            <div className="py-12 text-center rounded-2xl bg-[#181818] border border-white/10">
+              <p className="text-sm text-neutral-300">No published long videos in &quot;{activeCategory}&quot; yet.</p>
+            </div>
+          )}
         </div>
       ) : (
         /* Unique Paginated Feed Blocks (Never repeats any video, Short, or post) */
@@ -297,35 +300,6 @@ export function HomeFeedView({
                       onOpenChannel={() => onOpenChannel(video.channelId)}
                     />
                   ))}
-                </div>
-              )}
-
-              {!hasSubscription && blockIdx === 0 && (
-                <div className="p-4 rounded-xl bg-gradient-to-r from-[#1a1f2c] via-[#181818] to-[#23171b] border border-sky-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <span className="px-2 py-0.5 rounded bg-amber-400 text-black text-[10px] font-extrabold uppercase tracking-wider shrink-0 mt-0.5">
-                      Ad
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-white flex items-center gap-1.5 flex-wrap">
-                        <span>Go Ad-Free on ZetFlix & Unlock Your Blue Tick</span>
-                        <BadgeCheck className="w-4 h-4 text-sky-400 shrink-0" />
-                      </div>
-                      <p className="text-xs text-neutral-300 mt-0.5">
-                        Zero pre-roll & feed ads, ZetFlix Blue Tick verification, and 1080p 60 Prime HD while your plan stays active.
-                      </p>
-                    </div>
-                  </div>
-                  {onOpenMemberships && (
-                    <button
-                      type="button"
-                      onClick={onOpenMemberships}
-                      className="px-4 py-2 rounded-full bg-sky-500 hover:bg-sky-400 text-black text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer self-start sm:self-center"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Remove Ads · Plans from ₹79</span>
-                    </button>
-                  )}
                 </div>
               )}
 

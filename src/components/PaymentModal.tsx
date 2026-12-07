@@ -187,7 +187,7 @@ export function PaymentModal({
     Boolean(currentUser?.isVerified) || (currentUser?.settings?.membershipPlan && currentUser.settings.membershipPlan !== 'none');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
       <div className="relative w-full max-w-xl rounded-2xl bg-[#141416] border border-white/15 shadow-2xl overflow-hidden flex flex-col my-auto max-h-[92vh]">
         {/* Header */}
         <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between bg-[#19191c]">
