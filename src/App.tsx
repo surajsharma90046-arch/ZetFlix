@@ -779,7 +779,7 @@ export default function App() {
   const handleWatchVideo = async (video: VideoItem) => {
     setWatchingVideo(video);
     try {
-      const viewRes = await api.recordView(video.id);
+      const viewRes = await api.recordView(video.id, user?.settings?.location);
       setVideos((prev) =>
         prev.map((v) => (v.id === video.id ? { ...v, views: viewRes.views } : v))
       );
@@ -797,7 +797,7 @@ export default function App() {
 
   const handleRecordShortView = async (videoId: string) => {
     try {
-      const viewRes = await api.recordView(videoId);
+      const viewRes = await api.recordView(videoId, user?.settings?.location);
       setShorts((prev) =>
         prev.map((s) => (s.id === videoId ? { ...s, views: viewRes.views } : s))
       );

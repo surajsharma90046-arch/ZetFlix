@@ -248,3 +248,95 @@ export type ActiveView =
   | 'channel'
   | 'account'
   | 'settings';
+
+export interface CreatorBankAccountInfo {
+  accountHolderName: string;
+  bankName: string;
+  accountNumberMasked: string;
+  ifscCode: string;
+  upiId?: string;
+  updatedAt?: string;
+}
+
+export interface LocationEarningBreakdown {
+  location: string;
+  views: number;
+  rpmInr: number;
+  earnedInr: number;
+}
+
+export interface CreatorEarningsItem {
+  creatorId: string;
+  creatorName: string;
+  creatorHandle: string;
+  creatorEmail: string;
+  creatorAvatar: string;
+  primaryLocation: string;
+  isVerified: boolean;
+  eligibleViews: number;
+  claimedViews: number;
+  locationBreakdown: LocationEarningBreakdown[];
+  grossEarnedInr: number;
+  alreadyPaidInr: number;
+  netPayableInr: number;
+  hasBankAccount: boolean;
+  accountHolderName: string;
+  bankName: string;
+  bankAccountMasked: string;
+  ifscCode: string;
+  bankUpiId: string;
+}
+
+export interface PayoutDistributionEntry {
+  creatorId: string;
+  creatorName: string;
+  creatorHandle: string;
+  creatorEmail: string;
+  primaryLocation: string;
+  eligibleViews: number;
+  amountInr: number;
+  bankAccountMasked?: string;
+  bankName?: string;
+  ifscCode?: string;
+  accountHolderName?: string;
+  status: 'distributed' | 'pending_bank_details';
+}
+
+export interface PayoutBatchItem {
+  id: string;
+  initiatedFrom: 'admin' | 'studio';
+  totalAmountInr: number;
+  creatorCount: number;
+  googlePayAuthRef: string;
+  googlePayAuthorizedBy: string;
+  authorizerUpiId: string;
+  status: 'authorized_and_distributed';
+  createdAt: string;
+  distributions: PayoutDistributionEntry[];
+}
+
+export interface AdminPayoutOverview {
+  creatorsEarnings: CreatorEarningsItem[];
+  totalGrossInr: number;
+  totalPayableInr: number;
+  totalDistributedInr: number;
+  locationRpmRates: Array<{ region: string; rpmInr: number }>;
+  payoutBatches: PayoutBatchItem[];
+}
+
+export interface StudioEarningsResponse {
+  myEarnings: CreatorEarningsItem;
+  myPayoutHistory: Array<{
+    batchId: string;
+    amountInr: number;
+    status: 'distributed' | 'pending_bank_details';
+    googlePayAuthRef: string;
+    bankAccountMasked?: string;
+    bankName?: string;
+    createdAt: string;
+  }>;
+  locationRpmRates: Array<{ region: string; rpmInr: number }>;
+  isAdminOwner: boolean;
+  paymentConfig: PaymentConfig;
+  adminPayroll: AdminPayoutOverview | null;
+}

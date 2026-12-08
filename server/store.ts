@@ -46,6 +46,15 @@ export interface UserSettings {
   savedVideoIds: string[];
 }
 
+export interface CreatorBankAccount {
+  accountHolderName: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode: string;
+  upiId?: string;
+  updatedAt: string;
+}
+
 export interface UserRecord {
   id: string;
   name: string;
@@ -63,6 +72,7 @@ export interface UserRecord {
   failedLoginAttempts?: number;
   lockedUntil?: string;
   lastUsedAt?: string;
+  bankAccount?: CreatorBankAccount;
   settings: UserSettings;
 }
 
@@ -95,6 +105,7 @@ export interface VideoRecord {
   isShort: boolean;
   visibility: 'published' | 'unlisted' | 'private';
   views: number;
+  viewsByLocation?: Record<string, number>;
   likedBy: string[];
   dislikedBy?: string[];
   copyrightStatus?: 'checking' | 'passed' | 'copyrighted';
@@ -224,6 +235,34 @@ export interface SystemNotificationRecord {
   read: boolean;
 }
 
+export interface PayoutDistributionItem {
+  creatorId: string;
+  creatorName: string;
+  creatorHandle: string;
+  creatorEmail: string;
+  primaryLocation: string;
+  eligibleViews: number;
+  amountInr: number;
+  bankAccountMasked?: string;
+  bankName?: string;
+  ifscCode?: string;
+  accountHolderName?: string;
+  status: 'distributed' | 'pending_bank_details';
+}
+
+export interface PayoutBatchRecord {
+  id: string;
+  initiatedFrom: 'admin' | 'studio';
+  totalAmountInr: number;
+  creatorCount: number;
+  googlePayAuthRef: string;
+  googlePayAuthorizedBy: string;
+  authorizerUpiId: string;
+  status: 'authorized_and_distributed';
+  createdAt: string;
+  distributions: PayoutDistributionItem[];
+}
+
 export interface DatabaseSchema {
   users: UserRecord[];
   sessions: SessionRecord[];
@@ -238,9 +277,10 @@ export interface DatabaseSchema {
   paymentConfig?: PaymentConfig;
   membershipRequests?: MembershipRequestRecord[];
   notifications?: SystemNotificationRecord[];
+  payoutBatches?: PayoutBatchRecord[];
 }
 
-export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const DATA_DIR = path.resolve(process.cwd(), 'storage');
 export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 
@@ -338,6 +378,7 @@ function createInitialData(): DatabaseSchema {
     },
     membershipRequests: [],
     notifications: [],
+    payoutBatches: [],
   };
 }
 
@@ -492,8 +533,9 @@ class Store {
           paymentConfig: parsed.paymentConfig ?? fallback.paymentConfig,
           membershipRequests: parsed.membershipRequests ?? [],
           notifications: parsed.notifications ?? [],
+          payoutBatches: parsed.payoutBatches ?? [],
         };
-        if (!parsed.paymentConfig || !parsed.membershipRequests || needsSave) {
+        if (!parsed.paymentConfig || !parsed.membershipRequests || !parsed.payoutBatches || needsSave) {
           this.saveData(loaded);
         }
         return loaded;
@@ -914,6 +956,171 @@ class Store {
     }
     this.save();
     return record;
+  }
+
+  maskAccountNumber(raw?: string): string {
+    const clean = (raw || '').replace(/\s+/g, '');
+    if (clean.length <= 4) return clean ? `••••${clean}` : '';
+    return `••••${clean.slice(-4)}`;
+  }
+
+  getLocationRpmRates(): Array<{ region: string; rpmInr: number }> {
+    return [
+      { region: 'United States', rpmInr: 75 },
+      { region: 'United Kingdom / Canada / Australia', rpmInr: 55 },
+      { region: 'UAE / Germany / Singapore / Japan', rpmInr: 40 },
+      { region: 'India', rpmInr: 30 },
+      { region: 'Global / Other', rpmInr: 20 },
+    ];
+  }
+
+  getLocationRpmInr(locationRaw?: string): { normalizedLocation: string; rpmInr: number } {
+    const raw = (locationRaw || '').trim();
+    const low = raw.toLowerCase();
+    if (!low || low === 'india' || low === 'in') {
+      return { normalizedLocation: 'India', rpmInr: 30 };
+    }
+    if (low === 'united states' || low === 'usa' || low === 'us' || low === 'america') {
+      return { normalizedLocation: 'United States', rpmInr: 75 };
+    }
+    if (low === 'united kingdom' || low === 'uk' || low === 'gb' || low === 'england') {
+      return { normalizedLocation: 'United Kingdom', rpmInr: 55 };
+    }
+    if (low === 'canada' || low === 'ca') {
+      return { normalizedLocation: 'Canada', rpmInr: 55 };
+    }
+    if (low === 'australia' || low === 'au') {
+      return { normalizedLocation: 'Australia', rpmInr: 55 };
+    }
+    if (low === 'united arab emirates' || low === 'uae' || low === 'ae' || low === 'dubai') {
+      return { normalizedLocation: 'UAE', rpmInr: 40 };
+    }
+    if (low === 'germany' || low === 'de') {
+      return { normalizedLocation: 'Germany', rpmInr: 40 };
+    }
+    if (low === 'singapore' || low === 'sg') {
+      return { normalizedLocation: 'Singapore', rpmInr: 40 };
+    }
+    if (low === 'japan' || low === 'jp') {
+      return { normalizedLocation: 'Japan', rpmInr: 40 };
+    }
+    if (low === 'france' || low === 'fr') {
+      return { normalizedLocation: 'France', rpmInr: 40 };
+    }
+    return { normalizedLocation: raw.slice(0, 60), rpmInr: 20 };
+  }
+
+  calculateCreatorEarnings(user: UserRecord) {
+    const userVideos = this.data.videos.filter((v) => v.channelId === user.id);
+    const locationMap = new Map<string, { location: string; views: number; rpmInr: number; earnedInr: number }>();
+    let eligibleViews = 0;
+    let claimedViews = 0;
+    const fallbackLoc = user.settings?.location || 'India';
+
+    for (const v of userVideos) {
+      if (v.copyrightStatus === 'copyrighted') {
+        claimedViews += v.views;
+        continue;
+      }
+      eligibleViews += v.views;
+      const byLoc = v.viewsByLocation || {};
+      let trackedSum = 0;
+      for (const [locKey, count] of Object.entries(byLoc)) {
+        if (!Number.isFinite(count) || count <= 0) continue;
+        trackedSum += count;
+        const { normalizedLocation, rpmInr } = this.getLocationRpmInr(locKey);
+        const curr = locationMap.get(normalizedLocation) || {
+          location: normalizedLocation,
+          views: 0,
+          rpmInr,
+          earnedInr: 0,
+        };
+        curr.views += count;
+        curr.earnedInr = Number(((curr.views * curr.rpmInr) / 1000).toFixed(2));
+        locationMap.set(normalizedLocation, curr);
+      }
+
+      const unallocated = Math.max(0, v.views - trackedSum);
+      if (unallocated > 0) {
+        const { normalizedLocation, rpmInr } = this.getLocationRpmInr(fallbackLoc);
+        const curr = locationMap.get(normalizedLocation) || {
+          location: normalizedLocation,
+          views: 0,
+          rpmInr,
+          earnedInr: 0,
+        };
+        curr.views += unallocated;
+        curr.earnedInr = Number(((curr.views * curr.rpmInr) / 1000).toFixed(2));
+        locationMap.set(normalizedLocation, curr);
+      }
+    }
+
+    const locationBreakdown = Array.from(locationMap.values()).sort(
+      (a, b) => b.earnedInr - a.earnedInr || b.views - a.views
+    );
+    const grossEarnedInr = Number(
+      locationBreakdown.reduce((sum, row) => sum + (row.views * row.rpmInr) / 1000, 0).toFixed(2)
+    );
+
+    const batches = this.data.payoutBatches || [];
+    let alreadyPaidInr = 0;
+    for (const b of batches) {
+      for (const d of b.distributions) {
+        if (
+          d.creatorId === user.id &&
+          (d.status === 'distributed' || d.status === 'pending_bank_details')
+        ) {
+          alreadyPaidInr += d.amountInr;
+        }
+      }
+    }
+    alreadyPaidInr = Number(alreadyPaidInr.toFixed(2));
+    const netPayableInr = Number(Math.max(0, grossEarnedInr - alreadyPaidInr).toFixed(2));
+
+    const bank = user.bankAccount;
+    const hasBankAccount = Boolean(bank && bank.accountNumber && bank.ifscCode && bank.accountHolderName);
+
+    return {
+      creatorId: user.id,
+      creatorName: user.name,
+      creatorHandle: (user.handle || '').replace(/@+/g, ''),
+      creatorEmail: user.email,
+      creatorAvatar: user.avatarUrl,
+      primaryLocation: this.getLocationRpmInr(fallbackLoc).normalizedLocation,
+      isVerified: this.isUserVerified(user),
+      eligibleViews,
+      claimedViews,
+      locationBreakdown,
+      grossEarnedInr,
+      alreadyPaidInr,
+      netPayableInr,
+      hasBankAccount,
+      accountHolderName: bank?.accountHolderName || '',
+      bankName: bank?.bankName || '',
+      bankAccountMasked: hasBankAccount ? this.maskAccountNumber(bank?.accountNumber) : '',
+      ifscCode: bank?.ifscCode || '',
+      bankUpiId: bank?.upiId || '',
+    };
+  }
+
+  getAllCreatorsEarningsSummary() {
+    const creators = this.data.users.filter((u) => !u.isSystemChannel);
+    const rows = creators
+      .map((u) => this.calculateCreatorEarnings(u))
+      .sort((a, b) => b.netPayableInr - a.netPayableInr || b.eligibleViews - a.eligibleViews);
+
+    const totalGrossInr = Number(rows.reduce((s, r) => s + r.grossEarnedInr, 0).toFixed(2));
+    const totalPayableInr = Number(rows.reduce((s, r) => s + r.netPayableInr, 0).toFixed(2));
+    const totalDistributedInr = Number(rows.reduce((s, r) => s + r.alreadyPaidInr, 0).toFixed(2));
+
+    return {
+      creatorsEarnings: rows,
+      totalGrossInr,
+      totalPayableInr,
+      totalDistributedInr,
+      locationRpmRates: this.getLocationRpmRates(),
+      payoutBatches: (this.data.payoutBatches || []).slice(0, 30),
+    };
   }
 }
 

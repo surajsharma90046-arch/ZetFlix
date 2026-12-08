@@ -1,14 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
   BarChart3,
+  Building2,
   CheckCircle2,
   DollarSign,
   Edit3,
   Eye,
   Film,
+  Globe2,
   Heart,
+  Landmark,
   LayoutDashboard,
   MessageSquare,
   Play,
@@ -22,14 +25,22 @@ import {
   TrendingUp,
   Users,
   Video,
+  Wallet,
   X,
   Zap,
 } from 'lucide-react';
-import type { AuthUser, LiveStreamItem, PostItem, VideoItem } from '../types';
+import type {
+  AuthUser,
+  LiveStreamItem,
+  PostItem,
+  StudioEarningsResponse,
+  VideoItem,
+} from '../types';
 import { api } from '../lib/api';
 import { ZETFLIX_LOGO_URL } from '../lib/branding';
 import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/format';
 import { hasActiveSubscription } from '../lib/subscription';
+import { GooglePayPayoutModal } from './GooglePayPayoutModal';
 import { MediaImage } from './MediaImage';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -90,6 +101,81 @@ export function ZetFlixStudioPanel({
   const [confirmDeleteVideoId, setConfirmDeleteVideoId] = useState<string | null>(null);
   const [deletingVideoId, setDeletingVideoId] = useState<string | null>(null);
   const [deletingPostId, setDeletingPostId] = useState<string | null>(null);
+
+  // Studio Earning, Bank Details & Admin Salary Distribution state
+  const [studioEarnings, setStudioEarnings] = useState<StudioEarningsResponse | null>(null);
+  const [loadingEarnings, setLoadingEarnings] = useState(false);
+  const [bankHolderName, setBankHolderName] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankIfscCode, setBankIfscCode] = useState('');
+  const [bankUpiId, setBankUpiId] = useState('');
+  const [savingBank, setSavingBank] = useState(false);
+  const [distributeModalOpen, setDistributeModalOpen] = useState(false);
+  const [distributingSalaries, setDistributingSalaries] = useState(false);
+
+  const loadStudioEarnings = useCallback(async () => {
+    if (!user) return;
+    setLoadingEarnings(true);
+    try {
+      const data = await api.getStudioEarnings();
+      setStudioEarnings(data);
+      setBankHolderName((prev) => prev || data.myEarnings.accountHolderName || user.name);
+      setBankName((prev) => prev || data.myEarnings.bankName || '');
+      setBankIfscCode((prev) => prev || data.myEarnings.ifscCode || '');
+      setBankUpiId((prev) => prev || data.myEarnings.bankUpiId || '');
+    } catch {
+      // Ignore silent load errors
+    } finally {
+      setLoadingEarnings(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user && activeTab === 'earn') {
+      void loadStudioEarnings();
+    }
+  }, [user, activeTab, loadStudioEarnings, myVideos.length]);
+
+  const handleSaveBankDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBank(true);
+    try {
+      await api.updateBankDetails({
+        accountHolderName: bankHolderName,
+        bankName,
+        accountNumber: bankAccountNumber,
+        ifscCode: bankIfscCode,
+        upiId: bankUpiId || undefined,
+      });
+      setBankAccountNumber('');
+      await loadStudioEarnings();
+      onDataMutated();
+      onToast('Bank account details saved for creator payouts');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not save bank details');
+    } finally {
+      setSavingBank(false);
+    }
+  };
+
+  const handleConfirmDistributeSalaries = async (
+    googlePayAuthRef: string,
+    creatorIds: string[]
+  ) => {
+    setDistributingSalaries(true);
+    try {
+      const res = await api.distributeStudioSalaries({ googlePayAuthRef, creatorIds });
+      setDistributeModalOpen(false);
+      await loadStudioEarnings();
+      onDataMutated();
+      onToast(
+        `Authorized ₹${res.batch.totalAmountInr.toFixed(2)} via Google Pay and distributed salaries to ${res.batch.creatorCount} creator(s)`
+      );
+    } finally {
+      setDistributingSalaries(false);
+    }
+  };
 
   const myLongVideos = useMemo(() => myVideos.filter((v) => !v.isShort), [myVideos]);
   const myShorts = useMemo(() => myVideos.filter((v) => v.isShort), [myVideos]);
@@ -876,6 +962,333 @@ export function ZetFlixStudioPanel({
         {/* TAB 4: EARN */}
         {activeTab === 'earn' && (
           <div className="space-y-5">
+            {/* Location-Based Earnings Calculator Summary */}
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-2xl bg-[#15151d] border border-white/10 p-4">
+                <span className="text-xs font-semibold text-neutral-400">Clean Monetized Views</span>
+                <p className="mt-2 text-2xl font-extrabold text-white tabular-nums">
+                  {(studioEarnings?.myEarnings.eligibleViews ?? stats.totalViews).toLocaleString()}
+                </p>
+                <p className="text-[11px] text-neutral-500 mt-0.5 tabular-nums">
+                  {studioEarnings?.myEarnings.claimedViews
+                    ? `${studioEarnings.myEarnings.claimedViews.toLocaleString()} claimed excluded`
+                    : 'Copyright-clean views'}
+                </p>
+              </div>
+              <div className="rounded-2xl bg-[#15151d] border border-white/10 p-4">
+                <span className="text-xs font-semibold text-neutral-400">Gross Location Earnings</span>
+                <p className="mt-2 text-2xl font-extrabold text-sky-400 tabular-nums">
+                  ₹{(studioEarnings?.myEarnings.grossEarnedInr ?? 0).toFixed(2)}
+                </p>
+                <p className="text-[11px] text-neutral-500 mt-0.5">Calculated from viewer location</p>
+              </div>
+              <div className="rounded-2xl bg-[#15151d] border border-white/10 p-4">
+                <span className="text-xs font-semibold text-neutral-400">Already Distributed</span>
+                <p className="mt-2 text-2xl font-extrabold text-neutral-200 tabular-nums">
+                  ₹{(studioEarnings?.myEarnings.alreadyPaidInr ?? 0).toFixed(2)}
+                </p>
+                <p className="text-[11px] text-neutral-500 mt-0.5">Authorized via Google Pay</p>
+              </div>
+              <div className="rounded-2xl bg-[#15151d] border border-emerald-500/30 p-4">
+                <span className="text-xs font-semibold text-emerald-300">Net Payable Balance</span>
+                <p className="mt-2 text-2xl font-extrabold text-emerald-400 tabular-nums">
+                  ₹{(studioEarnings?.myEarnings.netPayableInr ?? 0).toFixed(2)}
+                </p>
+                <p className="text-[11px] text-neutral-400 mt-0.5">
+                  {studioEarnings?.myEarnings.hasBankAccount
+                    ? `To ${studioEarnings.myEarnings.bankName} (${studioEarnings.myEarnings.bankAccountMasked})`
+                    : 'Add bank account below'}
+                </p>
+              </div>
+            </section>
+
+            {/* Admin Salary Distribution Dashboard inside ZetFlix Studio Earning */}
+            {studioEarnings?.isAdminOwner && studioEarnings.adminPayroll && (
+              <section className="rounded-2xl bg-gradient-to-br from-[#191926] to-[#12121a] border border-emerald-500/35 p-5 space-y-4 shadow-xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Wallet className="w-5 h-5 text-emerald-400" />
+                      <h3 className="text-base font-extrabold text-white">
+                        Admin Creator Payroll & Salary Distribution
+                      </h3>
+                    </div>
+                    <p className="text-xs text-neutral-300 mt-0.5">
+                      Real-time creator earnings calculated from view counts and user location. Authorize via Google Pay before distributing to creators&apos; bank accounts.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDistributeModalOpen(true)}
+                    disabled={studioEarnings.adminPayroll.totalPayableInr <= 0}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-xs font-extrabold text-white inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-lg shadow-emerald-600/20"
+                  >
+                    <Wallet className="w-4 h-4" />
+                    <span>
+                      Distribute Salaries (₹{studioEarnings.adminPayroll.totalPayableInr.toFixed(2)})
+                    </span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-3 text-center">
+                  <div className="rounded-xl bg-[#0d0d14] border border-white/10 p-3">
+                    <div className="text-[11px] text-neutral-400">Total Unpaid Pool</div>
+                    <div className="text-lg font-extrabold text-emerald-400 tabular-nums">
+                      ₹{studioEarnings.adminPayroll.totalPayableInr.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0d0d14] border border-white/10 p-3">
+                    <div className="text-[11px] text-neutral-400">Total Gross Earned</div>
+                    <div className="text-lg font-extrabold text-white tabular-nums">
+                      ₹{studioEarnings.adminPayroll.totalGrossInr.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0d0d14] border border-white/10 p-3">
+                    <div className="text-[11px] text-neutral-400">Salaries Distributed</div>
+                    <div className="text-lg font-extrabold text-sky-400 tabular-nums">
+                      ₹{studioEarnings.adminPayroll.totalDistributedInr.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {studioEarnings.adminPayroll.creatorsEarnings.map((creatorRow) => (
+                    <div
+                      key={creatorRow.creatorId}
+                      className="rounded-xl bg-[#0d0d14] border border-white/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-white truncate">
+                            {creatorRow.creatorName}
+                          </span>
+                          <span className="text-[11px] text-neutral-400">
+                            @{creatorRow.creatorHandle}
+                          </span>
+                          <VerifiedBadge verified={creatorRow.isVerified} size="xs" />
+                        </div>
+                        <p className="text-[11px] text-neutral-400 tabular-nums">
+                          {creatorRow.eligibleViews.toLocaleString()} clean views · Location:{' '}
+                          <strong className="text-neutral-200">{creatorRow.primaryLocation}</strong>
+                          {creatorRow.locationBreakdown.length > 0
+                            ? ` (${creatorRow.locationBreakdown
+                                .slice(0, 3)
+                                .map((l) => `${l.location}: ${l.views}`)
+                                .join(', ')})`
+                            : ''}
+                        </p>
+                        <p className="text-[11px] text-neutral-400 flex items-center gap-1">
+                          <Building2 className="w-3 h-3 text-sky-400 shrink-0" />
+                          {creatorRow.hasBankAccount
+                            ? `${creatorRow.bankName} · ${creatorRow.bankAccountMasked} (${creatorRow.ifscCode})`
+                            : 'Bank account not linked yet'}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-sm font-extrabold text-emerald-400">
+                          ₹{creatorRow.netPayableInr.toFixed(2)} payable
+                        </div>
+                        <div className="text-[11px] text-neutral-500">
+                          Gross ₹{creatorRow.grossEarnedInr.toFixed(2)} · Paid ₹
+                          {creatorRow.alreadyPaidInr.toFixed(2)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Views & User Location Breakdown + RPM Rates */}
+            <section className="rounded-2xl bg-[#15151d] border border-white/10 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                    <Globe2 className="w-4 h-4 text-sky-400" />
+                    <span>Location-Based Earnings Calculator (Views × Region RPM)</span>
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Earnings update automatically from your copyright-clean views and viewer/user location.
+                  </p>
+                </div>
+                {loadingEarnings && (
+                  <span className="text-[11px] text-neutral-400">Refreshing...</span>
+                )}
+              </div>
+
+              {studioEarnings?.myEarnings.locationBreakdown.length ? (
+                <div className="space-y-2">
+                  {studioEarnings.myEarnings.locationBreakdown.map((loc) => (
+                    <div
+                      key={loc.location}
+                      className="rounded-xl bg-[#0f0f15] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <span className="font-bold text-white">{loc.location}</span>
+                        <span className="text-neutral-400 ml-2 tabular-nums">
+                          {loc.views.toLocaleString()} views · ₹{loc.rpmInr} / 1,000 views
+                        </span>
+                      </div>
+                      <span className="font-extrabold text-emerald-400 tabular-nums">
+                        ₹{loc.earnedInr.toFixed(2)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-neutral-400 rounded-xl bg-[#0f0f15] border border-white/10 p-3.5">
+                  No monetizable views recorded yet. Once viewers watch your copyright-clean videos or Shorts, location earnings will appear here.
+                </p>
+              )}
+
+              {studioEarnings?.locationRpmRates && (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+                  {studioEarnings.locationRpmRates.map((rate) => (
+                    <div
+                      key={rate.region}
+                      className="rounded-xl bg-[#0f0f15] border border-white/10 p-2.5 text-[11px]"
+                    >
+                      <div className="text-neutral-400 truncate" title={rate.region}>
+                        {rate.region}
+                      </div>
+                      <div className="font-extrabold text-white tabular-nums mt-0.5">
+                        ₹{rate.rpmInr} / 1K views
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Creator Bank Account Setup for Payouts */}
+            <section className="rounded-2xl bg-[#15151d] border border-white/10 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                    <Landmark className="w-4 h-4 text-emerald-400" />
+                    <span>Bank Account for Salary Payouts</span>
+                  </h3>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Save your bank account so authorized Google Pay payouts distribute directly to your account.
+                  </p>
+                </div>
+                {studioEarnings?.myEarnings.hasBankAccount && (
+                  <span className="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                    Linked · {studioEarnings.myEarnings.bankAccountMasked}
+                  </span>
+                )}
+              </div>
+
+              <form onSubmit={(e) => void handleSaveBankDetails(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">Account Holder Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankHolderName}
+                    onChange={(e) => setBankHolderName(e.target.value)}
+                    placeholder="Full name on bank account"
+                    className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#0f0f15] px-3 text-xs text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">Bank Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    placeholder="e.g. State Bank of India, HDFC"
+                    className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#0f0f15] px-3 text-xs text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">
+                    Account Number (6–20 digits)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    value={bankAccountNumber}
+                    onChange={(e) => setBankAccountNumber(e.target.value)}
+                    placeholder={
+                      studioEarnings?.myEarnings.bankAccountMasked
+                        ? `Current: ${studioEarnings.myEarnings.bankAccountMasked} (re-enter to update)`
+                        : 'Enter bank account number'
+                    }
+                    className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#0f0f15] px-3 text-xs font-mono text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">IFSC / Routing Code</label>
+                  <input
+                    type="text"
+                    required
+                    value={bankIfscCode}
+                    onChange={(e) => setBankIfscCode(e.target.value.toUpperCase())}
+                    placeholder="e.g. SBIN0001234"
+                    className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#0f0f15] px-3 text-xs font-mono text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-neutral-400 mb-1">Optional UPI ID</label>
+                  <input
+                    type="text"
+                    value={bankUpiId}
+                    onChange={(e) => setBankUpiId(e.target.value)}
+                    placeholder="yourname@okaxis"
+                    className="w-full min-h-[40px] rounded-xl border border-white/10 bg-[#0f0f15] px-3 text-xs font-mono text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="submit"
+                    disabled={savingBank}
+                    className="w-full min-h-[40px] rounded-xl bg-white text-black hover:bg-neutral-200 disabled:opacity-50 text-xs font-extrabold cursor-pointer"
+                  >
+                    {savingBank ? 'Saving Bank Details...' : 'Save Bank Account'}
+                  </button>
+                </div>
+              </form>
+
+              {studioEarnings?.myPayoutHistory && studioEarnings.myPayoutHistory.length > 0 && (
+                <div className="pt-3 border-t border-white/10 space-y-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-neutral-400">
+                    Your Salary Payout History
+                  </h4>
+                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                    {studioEarnings.myPayoutHistory.map((item) => (
+                      <div
+                        key={item.batchId}
+                        className="rounded-xl bg-[#0f0f15] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-white truncate">
+                            ₹{item.amountInr.toFixed(2)} · {item.bankName || 'Bank Account'} (
+                            {item.bankAccountMasked || 'Pending'})
+                          </p>
+                          <p className="text-[11px] text-neutral-400 font-mono truncate">
+                            GPay Ref: {item.googlePayAuthRef} · {formatRelativeTime(item.createdAt)}
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase shrink-0 ${
+                            item.status === 'distributed'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}
+                        >
+                          {item.status === 'distributed' ? 'Distributed' : 'Awaiting Bank'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Partner Milestone & Copyright Monetization */}
             <section className="rounded-2xl bg-[#15151d] border border-white/10 p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -883,7 +1296,7 @@ export function ZetFlixStudioPanel({
                     Creator Monetization & Partner Readiness
                   </h3>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    Reach 1,000 real subscribers and keep uploads copyright-clean to earn ad revenue.
+                    Reach 1,000 real subscribers and keep uploads copyright-clean to maximize revenue.
                   </p>
                 </div>
                 <button
@@ -1216,6 +1629,19 @@ export function ZetFlixStudioPanel({
           </form>
         </div>
       )}
+
+      {/* Manual Google Pay Salary Distribution Modal (Owner Admin inside Studio Earn) */}
+      <GooglePayPayoutModal
+        open={distributeModalOpen}
+        title="Distribute Creator Salaries via Google Pay"
+        subtitle="Review location-calculated salaries and authorize the total amount in Google Pay before funds are sent to creators' bank accounts."
+        actionLabel="Distribute Salaries"
+        creatorsEarnings={studioEarnings?.adminPayroll?.creatorsEarnings ?? []}
+        paymentConfig={studioEarnings?.paymentConfig}
+        submitting={distributingSalaries}
+        onClose={() => setDistributeModalOpen(false)}
+        onConfirm={handleConfirmDistributeSalaries}
+      />
     </div>
   );
 }

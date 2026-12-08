@@ -18,6 +18,8 @@ import {
   type PostRecord,
   type LiveStreamRecord,
   type UserSettings,
+  type PayoutBatchRecord,
+  type PayoutDistributionItem,
 } from './server/store.ts';
 import { renderArtworkSvg } from './server/artwork.ts';
 import { processUploadedVideo } from './server/videoProcessor.ts';
@@ -1617,6 +1619,282 @@ app.put('/api/account/password', (req, res) => {
   res.json({ ok: true });
 });
 
+const ADMIN_OWNER_EMAIL = (process.env.ADMIN_EMAIL || 'surajsharma90046@gmail.com')
+  .trim()
+  .toLowerCase();
+
+function isAdminOwnerEmail(email?: string): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === ADMIN_OWNER_EMAIL;
+}
+
+function executePayoutBatchDistribution(params: {
+  initiatedFrom: 'admin' | 'studio';
+  googlePayAuthRef: string;
+  creatorIds?: string[];
+  authorizedByEmail: string;
+}): { ok: true; batch: PayoutBatchRecord } | { ok: false; status: number; error: string } {
+  const cleanRef = (params.googlePayAuthRef || '').trim().slice(0, 80);
+  if (cleanRef.length < 6) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Enter a valid Google Pay UPI Ref / Authorization ID (minimum 6 characters).',
+    };
+  }
+
+  const batches = store.db.payoutBatches || [];
+  if (batches.some((b) => b.googlePayAuthRef.toLowerCase() === cleanRef.toLowerCase())) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'This Google Pay authorization reference has already been used for a payout batch.',
+    };
+  }
+
+  const summary = store.getAllCreatorsEarningsSummary();
+  const filterSet =
+    Array.isArray(params.creatorIds) && params.creatorIds.length > 0
+      ? new Set(params.creatorIds.map((id) => String(id)))
+      : null;
+
+  const eligible = summary.creatorsEarnings.filter(
+    (c) => c.netPayableInr > 0 && (!filterSet || filterSet.has(c.creatorId))
+  );
+
+  if (eligible.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'No creators currently have unpaid location-calculated earnings to distribute.',
+    };
+  }
+
+  const totalAmountInr = Number(
+    eligible.reduce((sum, c) => sum + c.netPayableInr, 0).toFixed(2)
+  );
+  if (totalAmountInr <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Calculated total payout must be greater than ₹0.',
+    };
+  }
+
+  const distributions: PayoutDistributionItem[] = eligible.map((c) => ({
+    creatorId: c.creatorId,
+    creatorName: c.creatorName,
+    creatorHandle: c.creatorHandle,
+    creatorEmail: c.creatorEmail,
+    primaryLocation: c.primaryLocation,
+    eligibleViews: c.eligibleViews,
+    amountInr: c.netPayableInr,
+    bankName: c.hasBankAccount ? c.bankName : 'Pending Bank Account',
+    bankAccountMasked: c.hasBankAccount ? c.bankAccountMasked : 'Not Linked',
+    ifscCode: c.hasBankAccount ? c.ifscCode : '',
+    accountHolderName: c.hasBankAccount ? c.accountHolderName : '',
+    status: c.hasBankAccount ? 'distributed' : 'pending_bank_details',
+  }));
+
+  const payConfig = store.getPaymentConfig();
+  const batch: PayoutBatchRecord = {
+    id: `paybatch_${crypto.randomBytes(6).toString('hex')}`,
+    initiatedFrom: params.initiatedFrom,
+    totalAmountInr,
+    creatorCount: distributions.length,
+    googlePayAuthRef: cleanRef,
+    googlePayAuthorizedBy: params.authorizedByEmail,
+    authorizerUpiId: payConfig.upiId || 'zetflix@okaxis',
+    status: 'authorized_and_distributed',
+    createdAt: new Date().toISOString(),
+    distributions,
+  };
+
+  if (!Array.isArray(store.db.payoutBatches)) {
+    store.db.payoutBatches = [];
+  }
+  store.db.payoutBatches.unshift(batch);
+
+  for (const dist of distributions) {
+    const notif = store.addNotification({
+      userId: dist.creatorId,
+      kind: 'system',
+      title:
+        dist.status === 'distributed'
+          ? `Salary Payout Sent: ₹${dist.amountInr.toFixed(2)}`
+          : `Salary Payout Authorized: ₹${dist.amountInr.toFixed(2)}`,
+      message:
+        dist.status === 'distributed'
+          ? `ZetFlix authorized ₹${dist.amountInr.toFixed(2)} via Google Pay (Ref: ${cleanRef}) for ${dist.eligibleViews.toLocaleString()} location-verified views and distributed funds to ${dist.bankName} (${dist.bankAccountMasked}).`
+          : `ZetFlix authorized ₹${dist.amountInr.toFixed(2)} via Google Pay (Ref: ${cleanRef}). Add your Bank Account details in ZetFlix Studio -> Earn to release the transfer.`,
+    });
+    broadcastToUser(dist.creatorId, 'notification:new', notif);
+  }
+
+  store.save();
+  broadcastGlobal('payout:processed', {
+    batchId: batch.id,
+    totalAmountInr: batch.totalAmountInr,
+    creatorCount: batch.creatorCount,
+  });
+
+  return { ok: true, batch };
+}
+
+app.put('/api/account/bank-details', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  const { accountHolderName, bankName, accountNumber, ifscCode, upiId } = req.body as Record<
+    string,
+    string
+  >;
+
+  const cleanHolder = (accountHolderName ?? '').trim().slice(0, 80);
+  const cleanBank = (bankName ?? '').trim().slice(0, 80);
+  const cleanAccount = (accountNumber ?? '').replace(/\s+/g, '');
+  const cleanIfsc = (ifscCode ?? '').trim().toUpperCase();
+  const cleanUpi = (upiId ?? '').trim().slice(0, 80);
+
+  if (cleanHolder.length < 2) {
+    res.status(400).json({ error: 'Account holder name is required.' });
+    return;
+  }
+  if (cleanBank.length < 2) {
+    res.status(400).json({ error: 'Bank name is required.' });
+    return;
+  }
+  if (!/^\d{6,20}$/.test(cleanAccount)) {
+    res.status(400).json({ error: 'Account number must be 6 to 20 digits.' });
+    return;
+  }
+  if (!/^[A-Z0-9]{6,15}$/.test(cleanIfsc)) {
+    res.status(400).json({ error: 'Enter a valid 6–15 character alphanumeric IFSC / Routing code.' });
+    return;
+  }
+
+  const updatedAt = new Date().toISOString();
+  user.bankAccount = {
+    accountHolderName: cleanHolder,
+    bankName: cleanBank,
+    accountNumber: cleanAccount,
+    ifscCode: cleanIfsc,
+    ...(cleanUpi ? { upiId: cleanUpi } : {}),
+    updatedAt,
+  };
+
+  // Automatically settle any previously authorized payouts awaiting bank details
+  const masked = store.maskAccountNumber(cleanAccount);
+  let settledTotal = 0;
+  for (const batch of store.db.payoutBatches || []) {
+    for (const d of batch.distributions) {
+      if (d.creatorId === user.id && d.status === 'pending_bank_details') {
+        d.status = 'distributed';
+        d.bankName = cleanBank;
+        d.bankAccountMasked = masked;
+        d.ifscCode = cleanIfsc;
+        settledTotal += d.amountInr;
+      }
+    }
+  }
+  if (settledTotal > 0) {
+    const notif = store.addNotification({
+      userId: user.id,
+      kind: 'system',
+      title: `Pending Salary Released: ₹${settledTotal.toFixed(2)}`,
+      message: `Your bank account (${cleanBank} · ${masked}) was saved and ₹${settledTotal.toFixed(2)} in authorized payouts has been marked distributed.`,
+    });
+    broadcastToUser(user.id, 'notification:new', notif);
+  }
+
+  store.save();
+  res.json({
+    ok: true,
+    bankAccount: {
+      accountHolderName: cleanHolder,
+      bankName: cleanBank,
+      accountNumberMasked: masked,
+      ifscCode: cleanIfsc,
+      ...(cleanUpi ? { upiId: cleanUpi } : {}),
+      updatedAt,
+    },
+  });
+});
+
+app.get('/api/studio/earnings', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+
+  const myEarnings = store.calculateCreatorEarnings(user);
+  const myPayoutHistory = (store.db.payoutBatches || [])
+    .flatMap((b) =>
+      b.distributions
+        .filter((d) => d.creatorId === user.id)
+        .map((d) => ({
+          batchId: b.id,
+          amountInr: d.amountInr,
+          status: d.status,
+          googlePayAuthRef: b.googlePayAuthRef,
+          bankAccountMasked: d.bankAccountMasked,
+          bankName: d.bankName,
+          createdAt: b.createdAt,
+        }))
+    )
+    .slice(0, 30);
+  const adminOwner = isAdminOwnerEmail(user.email);
+
+  res.json({
+    myEarnings,
+    myPayoutHistory,
+    locationRpmRates: store.getLocationRpmRates(),
+    isAdminOwner: adminOwner,
+    paymentConfig: store.getPaymentConfig(),
+    adminPayroll: adminOwner ? store.getAllCreatorsEarningsSummary() : null,
+  });
+});
+
+app.post('/api/studio/payouts/distribute', (req, res) => {
+  const user = requireAuth(req, res);
+  if (!user) return;
+  if (!isAdminOwnerEmail(user.email)) {
+    res.status(403).json({ error: 'Only the ZetFlix platform admin can distribute creator salaries.' });
+    return;
+  }
+  const { googlePayAuthRef, creatorIds } = req.body as {
+    googlePayAuthRef?: string;
+    creatorIds?: string[];
+  };
+  const result = executePayoutBatchDistribution({
+    initiatedFrom: 'studio',
+    googlePayAuthRef: googlePayAuthRef || '',
+    creatorIds,
+    authorizedByEmail: user.email,
+  });
+  if (result.ok === false) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.status(201).json({ ok: true, batch: result.batch });
+});
+
+app.post('/api/admin/payouts/process', (req, res) => {
+  const { googlePayAuthRef, creatorIds } = req.body as {
+    googlePayAuthRef?: string;
+    creatorIds?: string[];
+  };
+  const currentUser = getAuthUser(req);
+  const result = executePayoutBatchDistribution({
+    initiatedFrom: 'admin',
+    googlePayAuthRef: googlePayAuthRef || '',
+    creatorIds,
+    authorizedByEmail: currentUser?.email || ADMIN_OWNER_EMAIL,
+  });
+  if (result.ok === false) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  res.status(201).json({ ok: true, batch: result.batch });
+});
+
 // ============================================================================
 // PAYMENT CONFIG & ADMIN MEMBERSHIP SUBMISSIONS ROUTES
 // ============================================================================
@@ -1869,6 +2147,7 @@ app.get('/api/admin/overview', (_req, res) => {
     paymentConfig: store.getPaymentConfig(),
     requests: store.db.membershipRequests || [],
     recentNotifications: (store.db.notifications || []).filter((n) => n.kind === 'system').slice(0, 50),
+    payoutSummary: store.getAllCreatorsEarningsSummary(),
   });
 });
 
@@ -2280,9 +2559,20 @@ app.post('/api/videos/:id/view', (req, res) => {
     res.status(404).json({ error: 'Video not found.' });
     return;
   }
+  const bodyLoc =
+    typeof req.body?.viewerLocation === 'string' ? req.body.viewerLocation.trim() : '';
+  const cfCountry =
+    typeof req.headers['cf-ipcountry'] === 'string' ? req.headers['cf-ipcountry'].trim() : '';
+  const creator = store.db.users.find((u) => u.id === video.channelId);
+  const rawLocation =
+    bodyLoc || currentUser?.settings?.location || cfCountry || creator?.settings?.location || 'India';
+  const { normalizedLocation } = store.getLocationRpmInr(rawLocation);
+
   video.views += 1;
+  video.viewsByLocation = video.viewsByLocation ?? {};
+  video.viewsByLocation[normalizedLocation] = (video.viewsByLocation[normalizedLocation] || 0) + 1;
   store.save();
-  res.json({ views: video.views });
+  res.json({ views: video.views, location: normalizedLocation });
 });
 
 app.post('/api/videos/:id/like', (req, res) => {
@@ -3029,6 +3319,226 @@ app.get('/api/search', (req, res) => {
     .map((x) => enrichPost(x.post, currentUserId));
 
   res.json({ query: rawQuery, videos, shorts, streams, posts, channels });
+});
+
+// ============================================================================
+// VERIFIED MULTI-DEVICE APP BUILD DOWNLOADS (/downloads & /download/:filename)
+// ============================================================================
+interface VerifiedBuildDescriptor {
+  id: string;
+  platform: string;
+  title: string;
+  filename: string;
+  downloadName: string;
+  format: string;
+  mimeType: string;
+  installHint: string;
+  candidatePaths: string[];
+}
+
+const VERIFIED_BUILD_DEFS: VerifiedBuildDescriptor[] = [
+  {
+    id: 'android',
+    platform: 'Android',
+    title: 'Android App (Signed Debug APK)',
+    filename: 'app-debug.apk',
+    downloadName: 'ZetFlix-app-debug.apk',
+    format: 'APK',
+    mimeType: 'application/vnd.android.package-archive',
+    installHint: 'Tap to download on Android, then open the APK to install (enable Install unknown apps if prompted).',
+    candidatePaths: [
+      path.resolve(process.cwd(), 'APK_DOWNLOAD/app-debug.apk'),
+      path.resolve(process.cwd(), '.build-outputs/app-debug.apk'),
+      path.resolve(process.cwd(), '.build-outputs/multi-device/android/app-debug.apk'),
+    ],
+  },
+  {
+    id: 'web',
+    platform: 'Web / Browser',
+    title: 'Web / Browser Production Bundle',
+    filename: 'ZetFlix-web-browser.zip',
+    downloadName: 'ZetFlix-web-browser.zip',
+    format: 'ZIP',
+    mimeType: 'application/zip',
+    installHint: 'Static compiled Vite web build ready to host on any web server or open locally.',
+    candidatePaths: [
+      path.resolve(process.cwd(), 'APK_DOWNLOAD/ZetFlix-web-browser.zip'),
+      path.resolve(process.cwd(), '.build-outputs/multi-device/web/ZetFlix-web-browser.zip'),
+    ],
+  },
+  {
+    id: 'windows',
+    platform: 'Windows x64',
+    title: 'Windows Desktop App (64-bit)',
+    filename: 'ZetFlix-windows-x64.tar.gz',
+    downloadName: 'ZetFlix-windows-x64.tar.gz',
+    format: 'TAR.GZ',
+    mimeType: 'application/gzip',
+    installHint: 'Extract with Windows 11/10 Explorer (or tar -xzf / 7-Zip) and launch ZetFlix.exe.',
+    candidatePaths: [
+      path.resolve(process.cwd(), 'APK_DOWNLOAD/ZetFlix-windows-x64.tar.gz'),
+      path.resolve(process.cwd(), '.build-outputs/multi-device/windows/ZetFlix-windows-x64.tar.gz'),
+    ],
+  },
+  {
+    id: 'macos',
+    platform: 'macOS Apple Silicon (arm64)',
+    title: 'macOS Desktop App (.app)',
+    filename: 'ZetFlix-macos-arm64.tar.gz',
+    downloadName: 'ZetFlix-macos-arm64.tar.gz',
+    format: 'TAR.GZ',
+    mimeType: 'application/gzip',
+    installHint: 'Double-click to extract on macOS, then open ZetFlix.app.',
+    candidatePaths: [
+      path.resolve(process.cwd(), 'APK_DOWNLOAD/ZetFlix-macos-arm64.tar.gz'),
+      path.resolve(process.cwd(), '.build-outputs/multi-device/macos/ZetFlix-macos-arm64.tar.gz'),
+    ],
+  },
+  {
+    id: 'linux',
+    platform: 'Linux x64',
+    title: 'Linux Desktop App (64-bit)',
+    filename: 'ZetFlix-linux-x64.tar.gz',
+    downloadName: 'ZetFlix-linux-x64.tar.gz',
+    format: 'TAR.GZ',
+    mimeType: 'application/gzip',
+    installHint: 'Extract with tar -xzf ZetFlix-linux-x64.tar.gz and run ./ZetFlix-linux-x64/ZetFlix.',
+    candidatePaths: [
+      path.resolve(process.cwd(), 'APK_DOWNLOAD/ZetFlix-linux-x64.tar.gz'),
+      path.resolve(process.cwd(), '.build-outputs/multi-device/linux/ZetFlix-linux-x64.tar.gz'),
+    ],
+  },
+];
+
+function formatFileSizeMb(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(mb >= 100 ? 0 : 1)} MB`;
+}
+
+function getAvailableBuilds() {
+  const results: Array<{
+    id: string;
+    platform: string;
+    title: string;
+    filename: string;
+    downloadName: string;
+    format: string;
+    mimeType: string;
+    sizeBytes: number;
+    sizeLabel: string;
+    downloadUrl: string;
+    relativePath: string;
+    installHint: string;
+    fullPath: string;
+  }> = [];
+
+  for (const def of VERIFIED_BUILD_DEFS) {
+    for (const candidate of def.candidatePaths) {
+      try {
+        const stat = fs.statSync(candidate);
+        if (stat.isFile() && stat.size > 1024 * 1024) {
+          results.push({
+            id: def.id,
+            platform: def.platform,
+            title: def.title,
+            filename: def.filename,
+            downloadName: def.downloadName,
+            format: def.format,
+            mimeType: def.mimeType,
+            sizeBytes: stat.size,
+            sizeLabel: formatFileSizeMb(stat.size),
+            downloadUrl: `/download/${encodeURIComponent(def.filename)}`,
+            relativePath: path.relative(process.cwd(), candidate),
+            installHint: def.installHint,
+            fullPath: candidate,
+          });
+          break;
+        }
+      } catch {
+        // Candidate path does not exist; try next
+      }
+    }
+  }
+  return results;
+}
+
+const IOS_BUILD_NOTE =
+  'Compiling and signing a native iOS .ipa package requires macOS with Xcode, which is not available on this Linux server.';
+
+app.get('/api/downloads', (_req, res) => {
+  const builds = getAvailableBuilds().map(({ fullPath: _fp, ...pub }) => pub);
+  res.json({ builds, iosNote: IOS_BUILD_NOTE });
+});
+
+app.get(['/download/:filename', '/APK_DOWNLOAD/:filename'], (req, res) => {
+  const requested = path.basename(String(req.params.filename || ''));
+  const builds = getAvailableBuilds();
+  const match = builds.find(
+    (b) => b.filename === requested || b.downloadName === requested
+  );
+  if (!match) {
+    res.status(404).json({ error: 'Requested build package not found.' });
+    return;
+  }
+  res.setHeader('Content-Type', match.mimeType);
+  res.setHeader('Content-Disposition', `attachment; filename="${match.downloadName}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.sendFile(match.fullPath);
+});
+
+app.get(['/downloads', '/downloads/'], (_req, res) => {
+  const builds = getAvailableBuilds();
+  const escapeHtml = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const cardsHtml = builds
+    .map(
+      (b) => `
+      <div style="background:#18181b;border:1px solid ${b.id === 'android' ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.12)'};border-radius:16px;padding:18px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+        <div style="flex:1 1 260px;min-width:0;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:16px;font-weight:700;color:#fff;">${escapeHtml(b.title)}</span>
+            <span style="font-size:12px;font-weight:600;padding:2px 8px;border-radius:6px;background:rgba(255,255,255,0.1);color:#e4e4e7;">${escapeHtml(b.format)} · ${escapeHtml(b.sizeLabel)}</span>
+          </div>
+          <p style="margin:6px 0 0;font-size:13px;color:#a1a1aa;line-height:1.45;">${escapeHtml(b.installHint)}</p>
+        </div>
+        <a href="${escapeHtml(b.downloadUrl)}" download="${escapeHtml(b.downloadName)}" style="display:inline-flex;align-items:center;justify-content:center;padding:10px 18px;border-radius:12px;font-size:13px;font-weight:700;text-decoration:none;background:${b.id === 'android' ? '#10b981' : '#27272a'};color:${b.id === 'android' ? '#000' : '#fff'};border:1px solid rgba(255,255,255,0.12);white-space:nowrap;">
+          Download (${escapeHtml(b.sizeLabel)})
+        </a>
+      </div>`
+    )
+    .join('\n');
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ZetFlix Multi-Device Downloads</title>
+</head>
+<body style="margin:0;background:#0b0b0f;color:#fff;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:24px 16px;">
+  <div style="max-width:760px;margin:0 auto;">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:20px;">
+      <div>
+        <h1 style="margin:0;font-size:24px;font-weight:800;">Zet<span style="color:#ef4444;">Flix</span> App Downloads</h1>
+        <p style="margin:6px 0 0;font-size:13px;color:#a1a1aa;">Compiled real install packages ready for direct download.</p>
+      </div>
+      <a href="/" style="padding:8px 14px;border-radius:10px;background:#27272a;color:#fff;text-decoration:none;font-size:13px;font-weight:600;">Open ZetFlix Web</a>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      ${cardsHtml}
+    </div>
+    <div style="margin-top:16px;padding:14px;border-radius:12px;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.3);font-size:12px;color:#fde68a;line-height:1.5;">
+      <strong>iOS (.ipa) Note:</strong> ${escapeHtml(IOS_BUILD_NOTE)}
+    </div>
+  </div>
+</body>
+</html>`);
 });
 
 // ============================================================================

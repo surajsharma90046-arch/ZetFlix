@@ -3,6 +3,7 @@ import {
   Award,
   BarChart3,
   Bell,
+  Building2,
   Check,
   CheckCircle2,
   Copy,
@@ -11,8 +12,10 @@ import {
   ExternalLink,
   Eye,
   Film,
+  Globe2,
   Home,
   Image as ImageIcon,
+  Landmark,
   Play,
   QrCode,
   Radio,
@@ -29,17 +32,26 @@ import {
   UserCheck,
   Users,
   Video,
+  Wallet,
   X,
   XCircle,
   ZoomIn,
 } from 'lucide-react';
-import type { LiveStreamItem, MembershipRequest, PaymentConfig, VideoItem } from './types';
+import type {
+  AdminPayoutOverview,
+  LiveStreamItem,
+  MembershipRequest,
+  PaymentConfig,
+  PayoutBatchItem,
+  VideoItem,
+} from './types';
 import { ZETFLIX_LOGO_URL, type AppPanelId } from './lib/branding';
+import { GooglePayPayoutModal } from './components/GooglePayPayoutModal';
 import { MediaImage } from './components/MediaImage';
 import { VerifiedBadge } from './components/VerifiedBadge';
 
 type AdminTab = 'overview' | 'growth' | 'inspect' | 'preview' | 'manage';
-type ManageSubTab = 'notifications' | 'approvals' | 'payment';
+type ManageSubTab = 'payouts' | 'notifications' | 'approvals' | 'payment';
 
 interface AdminAppProps {
   embedded?: boolean;
@@ -80,6 +92,7 @@ interface AdminOverviewResponse {
   paymentConfig: PaymentConfig;
   requests: MembershipRequest[];
   recentNotifications: AdminSentNotification[];
+  payoutSummary?: AdminPayoutOverview;
 }
 
 const MILESTONES = [
@@ -193,6 +206,10 @@ export default function AdminApp({
   const [contentSearch, setContentSearch] = useState('');
   const [confirmDeleteVideoId, setConfirmDeleteVideoId] = useState<string | null>(null);
   const [busyVideoId, setBusyVideoId] = useState<string | null>(null);
+
+  // Google Pay Payout Modal state
+  const [payoutModalOpen, setPayoutModalOpen] = useState(false);
+  const [processingPayouts, setProcessingPayouts] = useState(false);
 
   // Standalone PWA Install state
   const [installPromptEvent, setInstallPromptEvent] = useState<{
@@ -576,6 +593,28 @@ export default function AdminApp({
     }
   };
 
+  const handleConfirmProcessPayouts = async (googlePayAuthRef: string, creatorIds: string[]) => {
+    setProcessingPayouts(true);
+    try {
+      const resp = await adminFetch<{ ok: boolean; batch: PayoutBatchItem }>(
+        '/api/admin/payouts/process',
+        {
+          method: 'POST',
+          body: JSON.stringify({ googlePayAuthRef, creatorIds }),
+        }
+      );
+      setPayoutModalOpen(false);
+      showToast(
+        'success',
+        `Authorized ₹${resp.batch.totalAmountInr.toFixed(2)} via Google Pay and distributed payouts to ${resp.batch.creatorCount} creator(s).`
+      );
+      await loadOverview(false);
+      onDataMutated?.();
+    } finally {
+      setProcessingPayouts(false);
+    }
+  };
+
   const recipientPreviewCount = useMemo(() => {
     if (targetMode === 'all') return creators.length;
     if (targetMode === 'milestone') {
@@ -836,17 +875,57 @@ export default function AdminApp({
                 type="button"
                 onClick={() => {
                   setActiveTab('manage');
-                  setManageTab('approvals');
+                  setManageTab('payouts');
                 }}
-                className="min-h-[82px] rounded-2xl border border-white/10 bg-[#15151d] hover:bg-white/5 p-4 text-left space-y-1.5 transition cursor-pointer"
+                className="min-h-[82px] rounded-2xl border border-emerald-500/30 bg-[#15151d] hover:bg-emerald-500/10 p-4 text-left space-y-1.5 transition cursor-pointer"
               >
-                <Sliders className="h-5 w-5 text-amber-400" />
-                <div className="text-sm font-bold text-white">Management</div>
-                <div className="text-xs text-neutral-400">
-                  Bell alerts, approvals & UPI QR
+                <Wallet className="h-5 w-5 text-emerald-400" />
+                <div className="text-sm font-bold text-white">Creator Payouts</div>
+                <div className="text-xs text-emerald-300 font-semibold tabular-nums">
+                  ₹{(overview.payoutSummary?.totalPayableInr ?? 0).toFixed(2)} unpaid
                 </div>
               </button>
             </section>
+
+            {/* Location-Based Creator Earnings & Process Payouts Strip */}
+            {overview.payoutSummary && (
+              <section className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-[#171724] to-[#12121a] p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                      <Globe2 className="h-4 w-4 text-emerald-400" />
+                      <span>Creator Earnings Calculator (Views × User Location)</span>
+                    </h2>
+                    <p className="text-xs text-neutral-400 mt-0.5">
+                      Total calculated payout ready: ₹{overview.payoutSummary.totalPayableInr.toFixed(2)} · Distributed: ₹{overview.payoutSummary.totalDistributedInr.toFixed(2)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab('manage');
+                        setManageTab('payouts');
+                      }}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-white cursor-pointer"
+                    >
+                      View Breakdown
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPayoutModalOpen(true)}
+                      disabled={overview.payoutSummary.totalPayableInr <= 0}
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-xs font-extrabold text-white inline-flex items-center gap-2 cursor-pointer shadow-lg shadow-emerald-600/20"
+                    >
+                      <Wallet className="h-4 w-4" />
+                      <span>
+                        Process Payouts (₹{overview.payoutSummary.totalPayableInr.toFixed(2)})
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* Recent Activity Grid */}
             <div className="grid gap-5 lg:grid-cols-12">
@@ -1588,6 +1667,24 @@ export default function AdminApp({
 
               <button
                 type="button"
+                onClick={() => setManageTab('payouts')}
+                className={`min-h-[40px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer transition ${
+                  manageTab === 'payouts'
+                    ? 'bg-emerald-500 text-black'
+                    : 'bg-[#15151d] text-neutral-300 border border-white/10 hover:bg-white/10'
+                }`}
+              >
+                <Wallet className="h-4 w-4" />
+                <span>Creator Payouts</span>
+                {(overview.payoutSummary?.totalPayableInr ?? 0) > 0 && (
+                  <span className="rounded-md bg-black/20 px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums">
+                    ₹{(overview.payoutSummary?.totalPayableInr ?? 0).toFixed(0)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setManageTab('payment')}
                 className={`min-h-[40px] inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer transition ${
                   manageTab === 'payment'
@@ -1599,6 +1696,157 @@ export default function AdminApp({
                 <span>UPI QR & Payment Setup</span>
               </button>
             </div>
+
+            {/* SUB-TAB 0: CREATOR PAYOUTS (VIEWS x USER LOCATION + GOOGLE PAY AUTHORIZATION) */}
+            {manageTab === 'payouts' && overview.payoutSummary && (
+              <div className="space-y-5">
+                <div className="rounded-2xl border border-emerald-500/30 bg-[#15151d] p-5 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                        <Globe2 className="h-4 w-4 text-emerald-400" />
+                        <span>Location-Calculated Creator Earnings & Bank Payouts</span>
+                      </h2>
+                      <p className="text-xs text-neutral-400 mt-0.5">
+                        Calculates each creator&apos;s payable balance from copyright-clean view counts and viewer/user location. Click Process Payouts to authorize the total via Google Pay before distributing to creators&apos; bank accounts.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPayoutModalOpen(true)}
+                      disabled={overview.payoutSummary.totalPayableInr <= 0}
+                      className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-xs font-extrabold text-white inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer shadow-lg shadow-emerald-600/20"
+                    >
+                      <Wallet className="h-4 w-4" />
+                      <span>
+                        Process Payouts (₹{overview.payoutSummary.totalPayableInr.toFixed(2)})
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="rounded-xl border border-emerald-500/30 bg-[#0f0f15] p-3.5">
+                      <span className="text-xs text-neutral-400">Net Payable to Creators</span>
+                      <p className="text-2xl font-extrabold text-emerald-400 tabular-nums mt-1">
+                        ₹{overview.payoutSummary.totalPayableInr.toFixed(2)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-[#0f0f15] p-3.5">
+                      <span className="text-xs text-neutral-400">Gross Location Earnings</span>
+                      <p className="text-2xl font-extrabold text-white tabular-nums mt-1">
+                        ₹{overview.payoutSummary.totalGrossInr.toFixed(2)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-[#0f0f15] p-3.5">
+                      <span className="text-xs text-neutral-400">Already Distributed</span>
+                      <p className="text-2xl font-extrabold text-sky-400 tabular-nums mt-1">
+                        ₹{overview.payoutSummary.totalDistributedInr.toFixed(2)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {overview.payoutSummary.locationRpmRates.map((rate) => (
+                      <div
+                        key={rate.region}
+                        className="rounded-xl border border-white/10 bg-[#0f0f15] p-2.5 text-[11px]"
+                      >
+                        <div className="text-neutral-400 truncate">{rate.region}</div>
+                        <div className="font-extrabold text-white tabular-nums mt-0.5">
+                          ₹{rate.rpmInr} / 1K views
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-[#15151d] p-5 space-y-3">
+                  <h3 className="text-sm font-extrabold text-white">
+                    Creators Earnings Breakdown ({overview.payoutSummary.creatorsEarnings.length})
+                  </h3>
+                  {overview.payoutSummary.creatorsEarnings.length === 0 ? (
+                    <p className="text-xs text-neutral-400">No creators registered yet.</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {overview.payoutSummary.creatorsEarnings.map((row) => (
+                        <div
+                          key={row.creatorId}
+                          className="rounded-xl border border-white/10 bg-[#0f0f15] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-bold text-white truncate">
+                                {row.creatorName}
+                              </span>
+                              <span className="text-xs text-neutral-400">@{row.creatorHandle}</span>
+                              <VerifiedBadge verified={row.isVerified} size="xs" />
+                            </div>
+                            <p className="text-xs text-neutral-400 tabular-nums">
+                              {row.eligibleViews.toLocaleString()} clean views · Primary:{' '}
+                              <strong className="text-neutral-200">{row.primaryLocation}</strong>
+                              {row.locationBreakdown.length > 0
+                                ? ` · ${row.locationBreakdown
+                                    .map((l) => `${l.location}: ${l.views} (₹${l.earnedInr.toFixed(2)})`)
+                                    .join(', ')}`
+                                : ''}
+                            </p>
+                            <p className="text-[11px] text-neutral-300 flex items-center gap-1.5">
+                              <Building2 className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                              {row.hasBankAccount ? (
+                                <span className="font-mono">
+                                  {row.bankName} · {row.bankAccountMasked} · {row.ifscCode}
+                                </span>
+                              ) : (
+                                <span className="text-amber-300">
+                                  Bank account not linked yet (creator sets in Studio → Earn)
+                                </span>
+                              )}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0 tabular-nums">
+                            <p className="text-base font-extrabold text-emerald-400">
+                              ₹{row.netPayableInr.toFixed(2)} payable
+                            </p>
+                            <p className="text-[11px] text-neutral-500">
+                              Gross ₹{row.grossEarnedInr.toFixed(2)} · Paid ₹{row.alreadyPaidInr.toFixed(2)}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {overview.payoutSummary.payoutBatches.length > 0 && (
+                  <div className="rounded-2xl border border-white/10 bg-[#15151d] p-5 space-y-3">
+                    <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                      <Landmark className="h-4 w-4 text-sky-400" />
+                      <span>Google Pay Authorized Payout Batches</span>
+                    </h3>
+                    <div className="space-y-2.5">
+                      {overview.payoutSummary.payoutBatches.map((batch) => (
+                        <div
+                          key={batch.id}
+                          className="rounded-xl border border-white/10 bg-[#0f0f15] p-3.5 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-white">
+                              ₹{batch.totalAmountInr.toFixed(2)} · {batch.creatorCount} creator(s)
+                            </span>
+                            <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-300">
+                              GPay Auth · {batch.initiatedFrom}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-neutral-400 font-mono">
+                            Ref: {batch.googlePayAuthRef} · {formatDateTime(batch.createdAt)}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* SUB-TAB A: BELL NOTIFICATIONS */}
             {manageTab === 'notifications' && (
@@ -2314,6 +2562,19 @@ export default function AdminApp({
           </div>
         </div>
       )}
+
+      {/* Manual Google Pay Payout Authorization Modal */}
+      <GooglePayPayoutModal
+        open={payoutModalOpen}
+        title="Process Creator Payouts via Google Pay"
+        subtitle="Authorize the location-calculated total via Google Pay before distributing funds to creators' bank accounts."
+        actionLabel="Process Payouts"
+        creatorsEarnings={overview?.payoutSummary?.creatorsEarnings ?? []}
+        paymentConfig={overview?.paymentConfig}
+        submitting={processingPayouts}
+        onClose={() => setPayoutModalOpen(false)}
+        onConfirm={handleConfirmProcessPayouts}
+      />
     </div>
   );
 }

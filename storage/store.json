@@ -1,0 +1,157 @@
+{
+  "users": [
+    {
+      "id": "user_418414fb5e8a9a88",
+      "name": "Suraj Sharma",
+      "handle": "suraj_24",
+      "email": "surajsharma90046@gmail.com",
+      "passwordHash": "",
+      "avatarUrl": "",
+      "bannerUrl": "",
+      "bio": "",
+      "createdAt": "2026-12-07T16:07:41.010Z",
+      "lastUsedAt": "2026-12-07T16:23:33.917Z",
+      "authProvider": "google",
+      "firebaseUid": "pZCHrIg0TwbtTJdVRS5qzIj3bu22",
+      "firstLoginCompleted": true,
+      "settings": {
+        "autoplay": true,
+        "defaultQuality": "Auto",
+        "shortsMuted": false,
+        "interfaceMode": "auto",
+        "privateSubscriptions": false,
+        "pauseHistory": false,
+        "notifyUploads": true,
+        "notifyLive": true,
+        "notifyComments": true,
+        "location": "India",
+        "restrictedMode": false,
+        "screenTimeLimitMins": 0,
+        "membershipPlan": "none",
+        "familyMembers": [],
+        "subtitlesEnabled": false,
+        "stableVolume": false,
+        "volumeBoost": false,
+        "playbackSpeed": 1,
+        "savedVideoIds": []
+      }
+    },
+    {
+      "id": "user_455bd31d153cd7df",
+      "name": "Hareram Sharma",
+      "handle": "hareramsharma65432_471",
+      "email": "hareramsharma65432@gmail.com",
+      "passwordHash": "",
+      "avatarUrl": "",
+      "bannerUrl": "",
+      "bio": "",
+      "createdAt": "2026-12-07T16:18:38.894Z",
+      "lastUsedAt": "2026-12-07T16:18:38.894Z",
+      "authProvider": "google",
+      "firebaseUid": "CxKhrSoa5BXqwD1YBYkKdqA39U93",
+      "firstLoginCompleted": true,
+      "settings": {
+        "autoplay": true,
+        "defaultQuality": "Auto",
+        "shortsMuted": false,
+        "interfaceMode": "auto",
+        "privateSubscriptions": false,
+        "pauseHistory": false,
+        "notifyUploads": true,
+        "notifyLive": true,
+        "notifyComments": true,
+        "location": "India",
+        "restrictedMode": false,
+        "screenTimeLimitMins": 0,
+        "membershipPlan": "none",
+        "familyMembers": [],
+        "subtitlesEnabled": false,
+        "stableVolume": false,
+        "volumeBoost": false,
+        "playbackSpeed": 1,
+        "savedVideoIds": []
+      }
+    },
+    {
+      "id": "user_77756483f73cfad6",
+      "name": "Hareram official",
+      "handle": "hareram_222",
+      "email": "surajsharma90046@gmail.com",
+      "passwordHash": "",
+      "avatarUrl": "",
+      "bannerUrl": "",
+      "bio": "",
+      "createdAt": "2026-12-07T16:20:53.578Z",
+      "lastUsedAt": "2026-12-07T16:21:24.174Z",
+      "authProvider": "google",
+      "firebaseUid": "pZCHrIg0TwbtTJdVRS5qzIj3bu22",
+      "firstLoginCompleted": true,
+      "settings": {
+        "autoplay": true,
+        "defaultQuality": "Auto",
+        "shortsMuted": false,
+        "interfaceMode": "auto",
+        "privateSubscriptions": false,
+        "pauseHistory": false,
+        "notifyUploads": true,
+        "notifyLive": true,
+        "notifyComments": true,
+        "location": "India",
+        "restrictedMode": false,
+        "screenTimeLimitMins": 0,
+        "membershipPlan": "none",
+        "familyMembers": [],
+        "subtitlesEnabled": false,
+        "stableVolume": false,
+        "volumeBoost": false,
+        "playbackSpeed": 1,
+        "savedVideoIds": []
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "tokenHash": "dc56de8c5871e8e6d4770147f1a5b481924d3e376179b96f27ee381673043ca1",
+      "userId": "user_418414fb5e8a9a88",
+      "createdAt": "2026-12-07T16:07:41.012Z",
+      "expiresAt": "2027-12-07T16:08:37.764Z"
+    },
+    {
+      "tokenHash": "daf371076dbcbb922e8d44a34ed5d2018e1d85da0ac3931cc7091797b5e313a8",
+      "userId": "user_418414fb5e8a9a88",
+      "createdAt": "2026-12-07T16:23:33.917Z",
+      "expiresAt": "2027-12-07T16:23:34.172Z"
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "sub_9eb1b05422ec",
+      "subscriberId": "user_77756483f73cfad6",
+      "channelId": "user_418414fb5e8a9a88",
+      "createdAt": "2026-12-07T16:22:02.891Z"
+    },
+    {
+      "id": "sub_199a200c26fb",
+      "subscriberId": "user_418414fb5e8a9a88",
+      "channelId": "user_77756483f73cfad6",
+      "createdAt": "2026-12-07T16:23:50.801Z"
+    }
+  ],
+  "videos": [],
+  "comments": [],
+  "posts": [],
+  "streams": [],
+  "liveChat": [],
+  "history": [],
+  "membershipPayments": [],
+  "paymentConfig": {
+    "recipientName": "Suraj Sharma",
+    "upiId": "surajsharma90046-2@oksbi",
+    "phoneNumber": "+91 8149294146",
+    "qrCodeUrl": "/assets/aistudio/GooglePay_QR_50b843e7.png",
+    "updatedAt": "2026-12-05T15:27:04.402Z"
+  },
+  "membershipRequests": [],
+  "notifications": [],
+  "payoutBatches": []
+}

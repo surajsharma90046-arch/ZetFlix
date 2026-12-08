@@ -10,6 +10,8 @@ import type {
   PaymentConfig,
   MembershipRequest,
   NotificationItem,
+  PayoutBatchItem,
+  StudioEarningsResponse,
   UserSettings,
   VideoItem,
 } from '../types';
@@ -313,8 +315,11 @@ export const api = {
   deleteVideo: (id: string) =>
     request<{ ok: boolean }>(`/api/videos/${id}`, { method: 'DELETE' }),
 
-  recordView: (id: string) =>
-    request<{ views: number }>(`/api/videos/${id}/view`, { method: 'POST' }),
+  recordView: (id: string, viewerLocation?: string) =>
+    request<{ views: number }>(`/api/videos/${id}/view`, {
+      method: 'POST',
+      body: JSON.stringify(viewerLocation ? { viewerLocation } : {}),
+    }),
 
   toggleVideoLike: (id: string) =>
     request<{ isLiked: boolean; likesCount: number; isDisliked: boolean; dislikesCount: number }>(
@@ -490,4 +495,35 @@ export const api = {
 
   markNotificationRead: (id: string) =>
     request<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST' }),
+
+  getStudioEarnings: () =>
+    request<StudioEarningsResponse>('/api/studio/earnings'),
+
+  updateBankDetails: (payload: {
+    accountHolderName: string;
+    bankName: string;
+    accountNumber: string;
+    ifscCode: string;
+    upiId?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      bankAccount: {
+        accountHolderName: string;
+        bankName: string;
+        accountNumberMasked: string;
+        ifscCode: string;
+        upiId?: string;
+        updatedAt: string;
+      };
+    }>('/api/account/bank-details', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  distributeStudioSalaries: (payload: { googlePayAuthRef: string; creatorIds?: string[] }) =>
+    request<{ ok: boolean; batch: PayoutBatchItem }>('/api/studio/payouts/distribute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
