@@ -3743,6 +3743,11 @@ app.get(['/downloads', '/downloads/'], (_req, res) => {
 // VITE DEV MIDDLEWARE OR PRODUCTION STATIC SERVING
 // ============================================================================
 async function startServer() {
+  app.get('/google6bfec40dbea2375b.html', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send('google-site-verification: google6bfec40dbea2375b.html\n');
+  });
+
   app.get('/admin-sw.js', (_req, res, next) => {
     res.setHeader('Service-Worker-Allowed', '/admin');
     next();
