@@ -1,4 +1,5 @@
 import type {
+  AudioTrackItem,
   AuthUser,
   ChannelProfile,
   CommentItem,
@@ -449,6 +450,16 @@ export const api = {
 
   search: (query: string) =>
     request<SearchResults>(`/api/search?q=${encodeURIComponent(query)}`),
+
+  getTrendingAudio: (genre = 'trending') =>
+    request<{ genre: string; tracks: AudioTrackItem[] }>(
+      `/api/audio/trending?genre=${encodeURIComponent(genre)}`
+    ),
+
+  searchAudioTracks: (query: string) =>
+    request<{ query: string; tracks: AudioTrackItem[] }>(
+      `/api/audio/search?q=${encodeURIComponent(query)}`
+    ),
 
   getPaymentConfig: () =>
     request<{ config: PaymentConfig }>('/api/payment-config'),

@@ -3322,6 +3322,204 @@ app.get('/api/search', (req, res) => {
 });
 
 // ============================================================================
+// TRENDING & SEARCHABLE AUDIO TRACKS (/api/audio/trending & /api/audio/search)
+// ============================================================================
+interface AudioTrackPayload {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  genre?: string;
+  durationSec: number;
+  previewUrl: string;
+  artworkUrl?: string;
+  source: 'itunes' | 'creator';
+}
+
+const AUDIO_GENRE_QUERIES: Record<string, string> = {
+  trending: 'top hits bollywood pop 2025',
+  hindi: 'arijit singh hindi hits',
+  pop: 'global pop dance hits',
+  lofi: 'lofi chill beats instrumental',
+  phonk: 'phonk bass drift electronic',
+  hiphop: 'indian hip hop rap',
+};
+
+const audioTrendingCache = new Map<string, { expiresAt: number; tracks: AudioTrackPayload[] }>();
+const AUDIO_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function parseDurationLabelToSec(raw: string): number {
+  const parts = String(raw || '')
+    .split(':')
+    .map((p) => Number.parseInt(p, 10))
+    .filter((n) => Number.isFinite(n) && n >= 0);
+  if (parts.length === 2) return Math.max(5, parts[0] * 60 + parts[1]);
+  if (parts.length === 3) return Math.max(5, parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  return 30;
+}
+
+function getCreatorAudioTracks(query?: string): AudioTrackPayload[] {
+  const q = (query || '').trim().toLowerCase();
+  const candidates = store.db.videos.filter((v) => v.visibility === 'published' && Boolean(v.videoUrl));
+  const audioFocused = candidates.filter((v) => {
+    const cat = v.category.toLowerCase();
+    const text = `${v.title} ${v.category} ${v.tags.join(' ')}`.toLowerCase();
+    return (
+      cat.includes('music') ||
+      cat.includes('audio') ||
+      text.includes('phonk') ||
+      text.includes('bass') ||
+      text.includes('synth') ||
+      text.includes('beat') ||
+      text.includes('mix') ||
+      text.includes('lo-fi') ||
+      text.includes('lofi')
+    );
+  });
+  const pool = audioFocused.length > 0 ? audioFocused : candidates.slice(0, 6);
+  const filtered = q
+    ? pool.filter((v) => {
+        const ch = store.db.users.find((u) => u.id === v.channelId);
+        const hay = `${v.title} ${v.category} ${v.tags.join(' ')} ${ch?.name || ''}`.toLowerCase();
+        return q.split(/\s+/).some((tok) => tok && hay.includes(tok));
+      })
+    : pool;
+
+  return filtered.slice(0, 8).map((v) => {
+    const ch = store.db.users.find((u) => u.id === v.channelId);
+    return {
+      id: `creator_${v.id}`,
+      title: v.title.replace(/#shorts/gi, '').trim() || v.title,
+      artist: ch?.name || 'ZetFlix Creator',
+      album: 'ZetFlix Creator Library',
+      genre: v.category || 'Creator Audio',
+      durationSec: Math.min(45, parseDurationLabelToSec(v.duration)),
+      previewUrl: v.videoUrl,
+      artworkUrl: v.thumbnailUrl || ch?.avatarUrl || undefined,
+      source: 'creator',
+    };
+  });
+}
+
+async function fetchItunesAudioTracks(term: string, limit = 18): Promise<AudioTrackPayload[]> {
+  const cleanTerm = term.trim().slice(0, 100);
+  if (!cleanTerm) return [];
+
+  const url = new URL('https://itunes.apple.com/search');
+  url.searchParams.set('term', cleanTerm);
+  url.searchParams.set('media', 'music');
+  url.searchParams.set('entity', 'song');
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('country', 'IN');
+
+  const response = await fetch(url.toString(), {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(4500),
+  });
+  if (!response.ok) {
+    throw new Error(`Audio upstream failed (${response.status})`);
+  }
+  const payload = (await response.json()) as {
+    results?: Array<{
+      trackId?: number;
+      trackName?: string;
+      artistName?: string;
+      collectionName?: string;
+      primaryGenreName?: string;
+      previewUrl?: string;
+      artworkUrl100?: string;
+    }>;
+  };
+  const seen = new Set<string>();
+  const tracks: AudioTrackPayload[] = [];
+  for (const row of payload.results ?? []) {
+    if (!row.trackId || !row.trackName || !row.previewUrl || !row.previewUrl.startsWith('https://')) {
+      continue;
+    }
+    const id = `itunes_${row.trackId}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const artwork =
+      typeof row.artworkUrl100 === 'string' && row.artworkUrl100.startsWith('https://')
+        ? row.artworkUrl100.replace('100x100bb', '200x200bb')
+        : undefined;
+    tracks.push({
+      id,
+      title: row.trackName,
+      artist: row.artistName || 'Unknown Artist',
+      album: row.collectionName || undefined,
+      genre: row.primaryGenreName || 'Music',
+      durationSec: 30,
+      previewUrl: row.previewUrl,
+      artworkUrl: artwork,
+      source: 'itunes',
+    });
+  }
+  return tracks;
+}
+
+app.get('/api/audio/trending', async (req, res) => {
+  const rawGenre = String(req.query.genre ?? 'trending')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 24);
+  const genreKey = rawGenre && AUDIO_GENRE_QUERIES[rawGenre] ? rawGenre : 'trending';
+  const creatorTracks = getCreatorAudioTracks(rawGenre === 'creator' ? '' : undefined);
+
+  if (rawGenre === 'creator') {
+    res.json({ genre: 'creator', tracks: creatorTracks });
+    return;
+  }
+
+  const cached = audioTrendingCache.get(genreKey);
+  if (cached && cached.expiresAt > Date.now() && cached.tracks.length > 0) {
+    res.json({ genre: genreKey, tracks: cached.tracks });
+    return;
+  }
+
+  try {
+    const itunesTracks = await fetchItunesAudioTracks(AUDIO_GENRE_QUERIES[genreKey], 18);
+    const combined = [...itunesTracks, ...creatorTracks.slice(0, 3)];
+    if (combined.length > 0) {
+      audioTrendingCache.set(genreKey, {
+        expiresAt: Date.now() + AUDIO_CACHE_TTL_MS,
+        tracks: combined,
+      });
+    }
+    res.json({ genre: genreKey, tracks: combined });
+  } catch {
+    res.json({ genre: genreKey, tracks: creatorTracks });
+  }
+});
+
+app.get('/api/audio/search', async (req, res) => {
+  const rawQuery = String(req.query.q ?? '').trim().slice(0, 100);
+  if (!rawQuery) {
+    const cached = audioTrendingCache.get('trending');
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({ query: '', tracks: cached.tracks });
+      return;
+    }
+    try {
+      const tracks = await fetchItunesAudioTracks(AUDIO_GENRE_QUERIES.trending, 18);
+      res.json({ query: '', tracks: [...tracks, ...getCreatorAudioTracks().slice(0, 3)] });
+    } catch {
+      res.json({ query: '', tracks: getCreatorAudioTracks() });
+    }
+    return;
+  }
+
+  const localMatches = getCreatorAudioTracks(rawQuery);
+  try {
+    const itunesMatches = await fetchItunesAudioTracks(rawQuery, 20);
+    res.json({ query: rawQuery, tracks: [...itunesMatches, ...localMatches] });
+  } catch {
+    res.json({ query: rawQuery, tracks: localMatches });
+  }
+});
+
+// ============================================================================
 // VERIFIED MULTI-DEVICE APP BUILD DOWNLOADS (/downloads & /download/:filename)
 // ============================================================================
 interface VerifiedBuildDescriptor {

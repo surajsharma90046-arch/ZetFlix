@@ -340,3 +340,16 @@ export interface StudioEarningsResponse {
   paymentConfig: PaymentConfig;
   adminPayroll: AdminPayoutOverview | null;
 }
+
+export interface AudioTrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  genre?: string;
+  durationSec: number;
+  previewUrl: string;
+  artworkUrl?: string;
+  source: 'itunes' | 'creator';
+}
+

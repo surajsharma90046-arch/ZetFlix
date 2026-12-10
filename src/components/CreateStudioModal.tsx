@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -41,7 +40,14 @@ import {
   VideoOff,
   X,
 } from 'lucide-react';
-import type { AuthUser, LiveStreamItem, PostItem, UserSettings, VideoItem } from '../types';
+import type {
+  AudioTrackItem,
+  AuthUser,
+  LiveStreamItem,
+  PostItem,
+  UserSettings,
+  VideoItem,
+} from '../types';
 import { api } from '../lib/api';
 import { formatDurationSeconds } from '../lib/format';
 import {
@@ -49,6 +55,19 @@ import {
   pausePersistentCameraStream,
 } from '../lib/mediaPermissions';
 import { MediaImage } from './MediaImage';
+import {
+  AudioTrackSheet,
+  CompactCameraAudioBar,
+  useAudioPreviewPlayer,
+} from './AudioTrackSheet';
+import {
+  CAMERA_FILTERS,
+  CameraFilterControls,
+  CameraFilterOverlay,
+  buildCameraFilterCss,
+  drawCameraFilterOverlayOnCanvas,
+  getCameraFilterPreset,
+} from './CameraFilterOverlay';
 
 export interface CreateStudioDraft {
   tab?: 'video' | 'short' | 'live' | 'post';
@@ -83,25 +102,7 @@ const CATEGORIES = [
   'Vlogs',
 ];
 
-const SHORT_EFFECTS = [
-  { id: 'none', label: 'Normal', filter: 'none', swatch: 'from-neutral-600 to-neutral-800', emoji: '' },
-  { id: 'warm', label: 'Warm', filter: 'sepia(0.28) saturate(1.35) brightness(1.05)', swatch: 'from-amber-400 to-orange-600', emoji: '' },
-  { id: 'cyber', label: 'Neon', filter: 'contrast(1.2) saturate(1.6) hue-rotate(-14deg)', swatch: 'from-fuchsia-500 to-cyan-500', emoji: '' },
-  { id: 'vintage', label: 'Film', filter: 'sepia(0.45) contrast(1.1) brightness(0.95)', swatch: 'from-yellow-700 to-stone-700', emoji: '' },
-  { id: 'mono', label: 'B&W', filter: 'grayscale(1) contrast(1.2)', swatch: 'from-neutral-300 to-neutral-900', emoji: '' },
-  { id: 'fire', label: 'Fire', filter: 'saturate(1.3) contrast(1.08)', swatch: 'from-red-500 to-amber-500', emoji: '🔥' },
-  { id: 'sparkle', label: 'Glow', filter: 'brightness(1.1) saturate(1.25)', swatch: 'from-pink-400 to-purple-500', emoji: '✨' },
-  { id: 'love', label: 'Love', filter: 'saturate(1.25) brightness(1.06)', swatch: 'from-rose-400 to-pink-600', emoji: '❤️' },
-  { id: 'cool', label: 'Vibe', filter: 'contrast(1.12) saturate(1.2)', swatch: 'from-sky-400 to-indigo-600', emoji: '😎' },
-];
-
-const SHORT_SOUNDS = [
-  'Original camera audio',
-  'Phonk Bass Drive · 130 BPM',
-  'Lo-Fi Midnight Chill',
-  'Festival Beat Drop 2026',
-  'Acoustic Morning Strum',
-];
+const ORIGINAL_AUDIO_LABEL = 'Original camera audio';
 
 const ALLOWED_VIDEO_EXT_RE = /\.(mp4|mov|webm|mkv|avi|m4v|3gp|flv|wmv|ogg|hevc|mpeg|mpg|ts|mts|m2ts)$/i;
 
@@ -168,7 +169,8 @@ export function CreateStudioModal({
   const [shortRetouch, setShortRetouch] = useState(false);
   const [shortRightExpanded, setShortRightExpanded] = useState(true);
   const [selectedEffectId, setSelectedEffectId] = useState('none');
-  const [selectedSound, setSelectedSound] = useState(SHORT_SOUNDS[0]);
+  const [filterIntensity, setFilterIntensity] = useState(85);
+  const [selectedAudioTrack, setSelectedAudioTrack] = useState<AudioTrackItem | null>(null);
   const [soundSheetOpen, setSoundSheetOpen] = useState(false);
   const [effectsSheetOpen, setEffectsSheetOpen] = useState(false);
 
@@ -191,6 +193,8 @@ export function CreateStudioModal({
   const [liveRetouch, setLiveRetouch] = useState(false);
   const [liveLighting, setLiveLighting] = useState(false);
   const [liveEffectId, setLiveEffectId] = useState('none');
+  const [liveFilterIntensity, setLiveFilterIntensity] = useState(85);
+  const [liveFiltersOpen, setLiveFiltersOpen] = useState(false);
   const [liveExpandedRow, setLiveExpandedRow] = useState<string | null>(null);
 
   // Post state
@@ -218,12 +222,16 @@ export function CreateStudioModal({
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  const audioPlayer = useAudioPreviewPlayer();
+
   const isDesktopMode =
     deviceMode === 'desktop' ||
     (deviceMode === 'auto' && typeof window !== 'undefined' && window.innerWidth > 1060);
 
-  const selectedEffect = SHORT_EFFECTS.find((ef) => ef.id === selectedEffectId) ?? SHORT_EFFECTS[0];
-  const liveEffect = SHORT_EFFECTS.find((ef) => ef.id === liveEffectId) ?? SHORT_EFFECTS[0];
+  const selectedEffect = getCameraFilterPreset(selectedEffectId);
+  const selectedSound = selectedAudioTrack
+    ? `${selectedAudioTrack.title} — ${selectedAudioTrack.artist}`
+    : ORIGINAL_AUDIO_LABEL;
 
   const stopCameraTracks = () => {
     if (canvasLoopRef.current) {
@@ -297,6 +305,9 @@ export function CreateStudioModal({
     setError('');
     setSoundSheetOpen(false);
     setEffectsSheetOpen(false);
+    setLiveFiltersOpen(false);
+    setSelectedAudioTrack(null);
+    audioPlayer.stopAudio();
     setLiveExpandedRow(null);
   };
 
@@ -333,6 +344,7 @@ export function CreateStudioModal({
         if (prefillDraft.tags) setTags(prefillDraft.tags);
       }
     } else {
+      audioPlayer.stopAudio();
       stopCameraTracks();
       resetAllDrafts();
     }
@@ -536,6 +548,7 @@ export function CreateStudioModal({
     if (targetTab === 'video') {
       setVideoStep('details');
     } else {
+      audioPlayer.stopAudio();
       stopCameraTracks();
       setShortStep('details');
     }
@@ -641,9 +654,14 @@ export function CreateStudioModal({
     recordedChunksRef.current = [];
     let captureStream: MediaStream = stream;
 
+    const canvasFilterCss = buildCameraFilterCss(
+      selectedEffectId,
+      filterIntensity,
+      shortRetouch
+    );
     const needsCanvasEffects =
-      selectedEffect.filter !== 'none' ||
-      shortRetouch ||
+      Boolean(canvasFilterCss) ||
+      (selectedEffect.id !== 'none' && filterIntensity > 1) ||
       Boolean(selectedEffect.emoji) ||
       facingMode === 'user';
 
@@ -670,10 +688,7 @@ export function CreateStudioModal({
             const dy = (canvas.height - dh) / 2;
 
             ctx.save();
-            const filterParts: string[] = [];
-            if (selectedEffect.filter !== 'none') filterParts.push(selectedEffect.filter);
-            if (shortRetouch) filterParts.push('brightness(1.06) contrast(0.96) saturate(1.08)');
-            ctx.filter = filterParts.length > 0 ? filterParts.join(' ') : 'none';
+            ctx.filter = canvasFilterCss || 'none';
 
             if (facingMode === 'user') {
               ctx.translate(canvas.width, 0);
@@ -682,10 +697,21 @@ export function CreateStudioModal({
             ctx.drawImage(videoEl, dx, dy, dw, dh);
             ctx.restore();
 
-            if (selectedEffect.emoji) {
+            drawCameraFilterOverlayOnCanvas(
+              ctx,
+              canvas.width,
+              canvas.height,
+              selectedEffectId,
+              filterIntensity
+            );
+
+            if (selectedEffect.emoji && filterIntensity > 5) {
+              ctx.save();
+              ctx.globalAlpha = Math.max(0.25, filterIntensity / 100);
               ctx.font = '88px sans-serif';
               ctx.textAlign = 'center';
               ctx.fillText(selectedEffect.emoji, canvas.width - 110, 180);
+              ctx.restore();
             }
             canvasLoopRef.current = requestAnimationFrame(drawFrame);
           };
@@ -842,7 +868,7 @@ export function CreateStudioModal({
         aiContentLabel ? 'Altered or synthetic content' : '',
         madeForKids ? 'Audience: Made for kids' : '',
         relatedVideoId ? `Related video ID: ${relatedVideoId}` : '',
-        isShortMode && selectedSound !== SHORT_SOUNDS[0] ? `Sound: ${selectedSound}` : '',
+        isShortMode && selectedAudioTrack ? `Sound: ${selectedSound}` : '',
       ].filter(Boolean);
 
       const res = await api.publishVideo({
@@ -974,6 +1000,10 @@ export function CreateStudioModal({
     setMoreMenuOpen(false);
     setSoundSheetOpen(false);
     setEffectsSheetOpen(false);
+    setLiveFiltersOpen(false);
+    if (nextTab !== 'short') {
+      audioPlayer.stopAudio();
+    }
     if (nextTab !== 'short' && nextTab !== 'live') {
       stopCameraTracks();
     }
@@ -1025,20 +1055,18 @@ export function CreateStudioModal({
     </div>
   );
 
-  const liveVideoCssFilter = [
-    liveEffect.filter !== 'none' ? liveEffect.filter : '',
-    liveRetouch ? 'brightness(1.06) contrast(0.95) saturate(1.08)' : '',
-    liveLighting ? 'brightness(1.22)' : '',
-  ]
-    .filter(Boolean)
-    .join(' ') || undefined;
+  const liveVideoCssFilter = buildCameraFilterCss(
+    liveEffectId,
+    liveFilterIntensity,
+    liveRetouch,
+    liveLighting
+  );
 
-  const shortCameraCssFilter = [
-    selectedEffect.filter !== 'none' ? selectedEffect.filter : '',
-    shortRetouch ? 'brightness(1.06) contrast(0.95) saturate(1.08)' : '',
-  ]
-    .filter(Boolean)
-    .join(' ') || undefined;
+  const shortCameraCssFilter = buildCameraFilterCss(
+    selectedEffectId,
+    filterIntensity,
+    shortRetouch
+  );
 
   const isAddDetailsScreen =
     (tab === 'video' && videoStep === 'details') ||
@@ -1048,7 +1076,7 @@ export function CreateStudioModal({
     <div
       className={`fixed inset-x-0 top-0 bottom-0 pb-[env(safe-area-inset-bottom)] z-[60] flex items-center justify-center bg-black/85 backdrop-blur-sm ${outerPadClass}`}
     >
-      <div className={`bg-[#0f0f0f] text-white overflow-hidden flex flex-col ${shellClass}`}>
+      <div className={`bg-[#0f0f0f] text-white overflow-hidden flex flex-col relative ${shellClass}`}>
         {/* ================================================================
             VIEW 1: SHORT CAMERA CAPTURE (Auto Camera + Effects + Add Gallery)
            ================================================================ */}
@@ -1106,12 +1134,13 @@ export function CreateStudioModal({
                 />
               )}
 
-              {/* Active Emoji Effect Badge on Camera */}
-              {selectedEffect.emoji && !cameraError && (
-                <div className="absolute top-20 left-6 text-5xl pointer-events-none select-none drop-shadow-xl">
-                  {selectedEffect.emoji}
-                </div>
-              )}
+              <CameraFilterOverlay
+                presetId={selectedEffectId}
+                intensity={filterIntensity}
+                retouch={shortRetouch}
+                hidden={Boolean(cameraError)}
+                labelPositionClass={selectedAudioTrack ? 'bottom-32 left-3.5' : 'top-20 left-3.5'}
+              />
 
               {/* Short Camera Error Banner */}
               {error && !cameraError && (
@@ -1134,6 +1163,7 @@ export function CreateStudioModal({
                 <button
                   type="button"
                   onClick={() => {
+                    audioPlayer.stopAudio();
                     stopCameraTracks();
                     onClose();
                   }}
@@ -1145,53 +1175,54 @@ export function CreateStudioModal({
 
                 <button
                   type="button"
-                  onClick={() => setSoundSheetOpen((s) => !s)}
-                  className="px-4 py-2 rounded-full bg-black/55 backdrop-blur-md text-xs font-semibold text-white flex items-center gap-2 max-w-[55%] truncate cursor-pointer"
+                  onClick={() => {
+                    setEffectsSheetOpen(false);
+                    setSoundSheetOpen((s) => !s);
+                  }}
+                  className={`px-4 py-2 rounded-full backdrop-blur-md text-xs font-semibold text-white flex items-center gap-2 max-w-[58%] truncate cursor-pointer border ${
+                    selectedAudioTrack
+                      ? 'bg-red-600/80 border-red-300/50'
+                      : 'bg-black/55 border-white/15'
+                  }`}
                 >
                   <Music2 className="w-4 h-4 shrink-0" />
                   <span className="truncate">
-                    {selectedSound === SHORT_SOUNDS[0] ? 'Add sound' : selectedSound}
+                    {selectedAudioTrack ? selectedAudioTrack.title : 'Add sound'}
                   </span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setEffectsSheetOpen((e) => !e)}
+                  onClick={() => {
+                    setSoundSheetOpen(false);
+                    setEffectsSheetOpen((e) => !e);
+                  }}
                   className={`w-10 h-10 rounded-full backdrop-blur-md flex items-center justify-center cursor-pointer border ${
                     effectsSheetOpen || selectedEffectId !== 'none'
                       ? 'bg-fuchsia-600/80 border-fuchsia-300 text-white'
                       : 'bg-black/55 border-white/20 text-white'
                   }`}
-                  aria-label="Short effects"
+                  aria-label="Camera filter overlay"
                 >
                   <Sparkles className="w-5 h-5" />
                 </button>
               </div>
 
-              {/* Sound Picker Sheet */}
-              {soundSheetOpen && (
-                <div className="absolute top-16 left-1/2 -translate-x-1/2 w-[90%] max-w-xs rounded-2xl bg-[#181818]/95 border border-white/15 p-3 z-30 space-y-1.5 shadow-2xl">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 px-2">
-                    Select Sound
-                  </div>
-                  {SHORT_SOUNDS.map((snd) => (
-                    <button
-                      key={snd}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSound(snd);
-                        setSoundSheetOpen(false);
-                        onToast(`Sound: ${snd}`);
-                      }}
-                      className={`w-full px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between cursor-pointer ${
-                        selectedSound === snd ? 'bg-white text-black font-semibold' : 'text-white hover:bg-white/10'
-                      }`}
-                    >
-                      <span className="truncate">{snd}</span>
-                      {selectedSound === snd && <Check className="w-3.5 h-3.5 shrink-0" />}
-                    </button>
-                  ))}
-                </div>
+              {/* Active Audio Mini-Player on Preview Screen */}
+              {selectedAudioTrack && !soundSheetOpen && (
+                <CompactCameraAudioBar
+                  selectedTrack={selectedAudioTrack}
+                  player={audioPlayer}
+                  onOpenSheet={() => {
+                    setEffectsSheetOpen(false);
+                    setSoundSheetOpen(true);
+                  }}
+                  onClearTrack={() => {
+                    audioPlayer.stopAudio();
+                    setSelectedAudioTrack(null);
+                    onToast('Reverted to original camera audio');
+                  }}
+                />
               )}
 
               {/* Right Vertical Camera Tools Pill */}
@@ -1285,28 +1316,16 @@ export function CreateStudioModal({
                 </button>
               </div>
 
-              {/* Bottom Camera Dock: Add (Gallery) | Record | Color & Emoji Effect Swatches */}
+              {/* Bottom Camera Dock: Add (Gallery) | Record | Color & Filter Overlay Controls */}
               <div className="absolute bottom-3 inset-x-3 z-20 flex flex-col gap-3">
                 {effectsSheetOpen && (
-                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-2 py-2 rounded-2xl bg-black/70 backdrop-blur-md border border-white/15">
-                    {SHORT_EFFECTS.map((ef) => (
-                      <button
-                        key={ef.id}
-                        type="button"
-                        onClick={() => setSelectedEffectId(ef.id)}
-                        className={`flex flex-col items-center gap-1 shrink-0 px-2 py-1 rounded-xl cursor-pointer ${
-                          selectedEffectId === ef.id ? 'bg-white/20 ring-1 ring-white' : ''
-                        }`}
-                      >
-                        <span
-                          className={`w-9 h-9 rounded-full bg-gradient-to-br ${ef.swatch} flex items-center justify-center text-base border border-white/30`}
-                        >
-                          {ef.emoji || ''}
-                        </span>
-                        <span className="text-[10px] font-medium text-white">{ef.label}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <CameraFilterControls
+                    presetId={selectedEffectId}
+                    intensity={filterIntensity}
+                    onSelectPreset={setSelectedEffectId}
+                    onChangeIntensity={setFilterIntensity}
+                    onClose={() => setEffectsSheetOpen(false)}
+                  />
                 )}
 
                 <div className="flex items-center justify-between gap-3 px-2">
@@ -1342,9 +1361,9 @@ export function CreateStudioModal({
                     )}
                   </button>
 
-                  {/* Right: Quick Filter & Emoji Circles */}
+                  {/* Right: Quick Filter Overlay Circles */}
                   <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-[140px]">
-                    {SHORT_EFFECTS.slice(1, 5).map((ef) => (
+                    {CAMERA_FILTERS.slice(1, 5).map((ef) => (
                       <button
                         key={ef.id}
                         type="button"
@@ -1421,11 +1440,14 @@ export function CreateStudioModal({
                   />
                 )}
 
-                {liveEffect.emoji && !liveHideVideo && (
-                  <div className="absolute top-20 left-6 text-5xl pointer-events-none select-none">
-                    {liveEffect.emoji}
-                  </div>
-                )}
+                <CameraFilterOverlay
+                  presetId={liveEffectId}
+                  intensity={liveFilterIntensity}
+                  retouch={liveRetouch}
+                  lighting={liveLighting}
+                  hidden={liveHideVideo || Boolean(cameraError)}
+                  labelPositionClass="top-16 left-3.5"
+                />
               </div>
 
               {/* Top Bar: X & Share */}
@@ -1511,23 +1533,21 @@ export function CreateStudioModal({
                   <span className="text-[9px] font-bold leading-none mt-0.5">{liveAspect}</span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => setLiveFiltersOpen((o) => !o)}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
+                    liveFiltersOpen || liveEffectId !== 'none'
+                      ? 'bg-fuchsia-500 text-white'
+                      : 'text-white hover:bg-white/15'
+                  }`}
+                  title="Camera Filter Overlay"
+                >
+                  <Sparkles className="w-4 h-4" />
+                </button>
+
                 {liveToolbarExpanded && (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const idx = SHORT_EFFECTS.findIndex((e) => e.id === liveEffectId);
-                        const next = SHORT_EFFECTS[(idx + 1) % SHORT_EFFECTS.length];
-                        setLiveEffectId(next.id);
-                        onToast(`Effect: ${next.label}`);
-                      }}
-                      className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
-                        liveEffectId !== 'none' ? 'bg-fuchsia-500 text-white' : 'text-white hover:bg-white/15'
-                      }`}
-                      title="Effects"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -1577,8 +1597,17 @@ export function CreateStudioModal({
                 </button>
               </div>
 
-              {/* Bottom Live Card: Avatar + Title + Visibility + Pencil Edit + Go live */}
+              {/* Bottom Live Card: Filter Controls Overlay + Title + Visibility + Go live */}
               <div className="absolute bottom-3 inset-x-3 z-20 space-y-3">
+                {liveFiltersOpen && (
+                  <CameraFilterControls
+                    presetId={liveEffectId}
+                    intensity={liveFilterIntensity}
+                    onSelectPreset={setLiveEffectId}
+                    onChangeIntensity={setLiveFilterIntensity}
+                    onClose={() => setLiveFiltersOpen(false)}
+                  />
+                )}
                 {error && (
                   <div className="px-3.5 py-2 rounded-xl bg-red-500/20 border border-red-500/40 text-xs text-red-200">
                     {error}
@@ -2364,11 +2393,49 @@ export function CreateStudioModal({
                         </div>
                       </div>
                     </div>
-                    {mediaSourceKind && (
-                      <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 shrink-0">
-                        {mediaSourceKind === 'camera' ? 'Camera Video Ready' : 'Gallery Video'}
+                    {mediaSourceKind === 'camera' && (
+                      <span className="text-[11px] font-medium text-emerald-300 shrink-0">
+                        Camera ready
                       </span>
                     )}
+                  </div>
+
+                  {/* Sound Attachment Row (Add / Change / Remove Sound) */}
+                  <div className="px-4 py-3 flex items-center justify-between gap-3 border-t border-white/10">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <Music2 className="w-5 h-5 text-neutral-300 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-neutral-400">Sound</div>
+                        <div className="text-sm font-medium text-white truncate">
+                          {selectedAudioTrack
+                            ? `${selectedAudioTrack.title} · ${selectedAudioTrack.artist}`
+                            : ORIGINAL_AUDIO_LABEL}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setSoundSheetOpen(true)}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#272727] hover:bg-[#383838] text-xs font-semibold text-white whitespace-nowrap cursor-pointer"
+                      >
+                        {selectedAudioTrack ? 'Change' : 'Add sound'}
+                      </button>
+                      {selectedAudioTrack && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            audioPlayer.stopAudio();
+                            setSelectedAudioTrack(null);
+                            onToast('Sound removed');
+                          }}
+                          className="min-h-[36px] px-2.5 rounded-lg bg-white/10 hover:bg-red-500/20 text-xs font-semibold text-neutral-200 hover:text-red-300 whitespace-nowrap cursor-pointer"
+                          aria-label="Remove attached song"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -2956,6 +3023,18 @@ export function CreateStudioModal({
             {modeSwitcher}
           </div>
         )}
+
+        {/* Shared Audio Picker & Preview Player Sheet (accessible from Short Camera & Add Details) */}
+        <AudioTrackSheet
+          open={soundSheetOpen}
+          selectedTrack={selectedAudioTrack}
+          player={audioPlayer}
+          onSelectTrack={(track) => {
+            setSelectedAudioTrack(track);
+            onToast(track ? `Sound: ${track.title}` : ORIGINAL_AUDIO_LABEL);
+          }}
+          onClose={() => setSoundSheetOpen(false)}
+        />
       </div>
     </div>
   );
