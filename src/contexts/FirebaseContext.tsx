@@ -198,6 +198,13 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
           throw new Error('Google sign-in popup was closed. Please try again.');
         }
 
+        if (code === 'auth/unauthorized-domain') {
+          const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+          throw new Error(
+            `Domain "${host}" is not authorized in Firebase Authentication yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`
+          );
+        }
+
         if (code === 'auth/network-request-failed') {
           throw new Error('Network error while connecting to Google sign-in. Please check your connection.');
         }

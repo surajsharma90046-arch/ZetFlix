@@ -16,6 +16,7 @@ import type {
   UserSettings,
   VideoItem,
 } from '../types';
+import { handleStaticApiFallback } from './vercelFirebaseFallback';
 
 const TOKEN_STORAGE_KEY = 'zetflix_session_token';
 
@@ -79,7 +80,26 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers,
     credentials: 'same-origin',
   });
+  const contentType = res.headers.get('content-type') || '';
   const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+
+  const isStaticMissingBackend =
+    url.startsWith('/api/') &&
+    ((res.status === 404 && !data.error) ||
+      res.status === 405 ||
+      (res.ok && contentType.includes('text/html')));
+
+  if (isStaticMissingBackend) {
+    try {
+      return await handleStaticApiFallback<T>(url, options);
+    } catch (fallbackErr) {
+      throw new ApiError(
+        fallbackErr instanceof Error ? fallbackErr.message : 'Request failed',
+        400
+      );
+    }
+  }
+
   if (!res.ok) {
     throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data.code);
   }
