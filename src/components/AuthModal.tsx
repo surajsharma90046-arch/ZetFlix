@@ -18,7 +18,7 @@ export function AuthModal({
   onAuthenticated,
   onToast,
 }: AuthModalProps) {
-  const { signInWithGoogle, syncAccountToFirestore } = useFirebase();
+  const { firebaseUser, signInWithGoogle, syncAccountToFirestore } = useFirebase();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -41,12 +41,15 @@ export function AuthModal({
 
   if (!open) return null;
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (reuseCurrentSession = false) => {
     setError('');
     setSubmitting(true);
     try {
-      const { idToken } = await signInWithGoogle();
-      const res = await api.firebaseSignIn(idToken, replaceGoogleAccount);
+      const result = await signInWithGoogle({ reuseCurrentSession });
+      if (result.redirectStarted || !result.idToken) {
+        return;
+      }
+      const res = await api.firebaseSignIn(result.idToken, replaceGoogleAccount);
       setStoredToken(res.token);
       try {
         localStorage.removeItem('zetflix_explicit_logout');
@@ -193,10 +196,23 @@ export function AuthModal({
           </div>
         )}
 
+        {firebaseUser && (firebaseUser.email || firebaseUser.displayName) && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => handleGoogleSignIn(true)}
+            className="w-full py-2.5 px-4 mb-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-black text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <span className="truncate">
+              Continue directly as {firebaseUser.email || firebaseUser.displayName}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           disabled={submitting}
-          onClick={handleGoogleSignIn}
+          onClick={() => handleGoogleSignIn(false)}
           className="w-full py-2.5 px-4 mb-2.5 rounded-lg bg-white hover:bg-neutral-200 disabled:opacity-60 text-black text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
         >
           <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
@@ -217,7 +233,9 @@ export function AuthModal({
               d="M12 4.65c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.08 1.08 15.3 0 12 0 7.19 0 3.03 2.86 1.02 6.86l4.01 3.14c.98-2.94 3.73-5.35 6.97-5.35Z"
             />
           </svg>
-          <span>Continue with Google (Choose Gmail)</span>
+          <span>
+            {firebaseUser ? 'Use another Google / Gmail account' : 'Continue with Google (Choose Gmail)'}
+          </span>
         </button>
 
         {mode === 'register' && (

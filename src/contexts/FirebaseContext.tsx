@@ -7,8 +7,10 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User as FirebaseUser,
 } from 'firebase/auth';
@@ -23,10 +25,16 @@ import {
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import type { AuthUser, UserSettings, VideoItem } from '../types';
 
+interface GoogleSignInResult {
+  user?: FirebaseUser;
+  idToken?: string;
+  redirectStarted?: boolean;
+}
+
 interface FirebaseContextValue {
   firebaseUser: FirebaseUser | null;
   firebaseReady: boolean;
-  signInWithGoogle: () => Promise<{ user: FirebaseUser; idToken: string }>;
+  signInWithGoogle: (options?: { reuseCurrentSession?: boolean }) => Promise<GoogleSignInResult>;
   logoutFirebase: () => Promise<void>;
   syncAccountToFirestore: (user: AuthUser) => Promise<void>;
   syncSettingsToFirestore: (settings: UserSettings, email?: string) => Promise<void>;
@@ -125,6 +133,9 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [firebaseReady, setFirebaseReady] = useState(false);
 
   useEffect(() => {
+    getRedirectResult(auth).catch(() => {
+      // Ignore redirect probe errors on initial mount
+    });
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setFirebaseUser(fbUser);
       setFirebaseReady(true);
@@ -152,15 +163,50 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     return () => unsub();
   }, [firebaseReady, firebaseUser]);
 
-  const signInWithGoogle = useCallback(async () => {
-    googleProvider.setCustomParameters({ prompt: 'select_account' });
-    if (auth.currentUser) {
-      await signOut(auth).catch(() => {});
-    }
-    const cred = await signInWithPopup(auth, googleProvider);
-    const idToken = await cred.user.getIdToken();
-    return { user: cred.user, idToken };
-  }, []);
+  const signInWithGoogle = useCallback(
+    async (options?: { reuseCurrentSession?: boolean }): Promise<GoogleSignInResult> => {
+      if (options?.reuseCurrentSession && auth.currentUser) {
+        const idToken = await auth.currentUser.getIdToken(true);
+        return { user: auth.currentUser, idToken };
+      }
+
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+      try {
+        const cred = await signInWithPopup(auth, googleProvider);
+        const idToken = await cred.user.getIdToken();
+        return { user: cred.user, idToken };
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? String((err as { code?: unknown }).code)
+            : '';
+
+        if (
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment'
+        ) {
+          try {
+            localStorage.removeItem('zetflix_explicit_logout');
+          } catch {
+            // Ignore storage restriction
+          }
+          await signInWithRedirect(auth, googleProvider);
+          return { redirectStarted: true };
+        }
+
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          throw new Error('Google sign-in popup was closed. Please try again.');
+        }
+
+        if (code === 'auth/network-request-failed') {
+          throw new Error('Network error while connecting to Google sign-in. Please check your connection.');
+        }
+
+        throw err;
+      }
+    },
+    []
+  );
 
   const logoutFirebase = useCallback(async () => {
     if (auth.currentUser) {

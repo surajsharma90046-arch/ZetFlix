@@ -498,7 +498,19 @@ function enrichStream(s: LiveStreamRecord, currentUserId: string | null) {
 // ============================================================================
 // WEBSOCKET SERVER FOR REAL-TIME LIVE STREAMING, CHAT & FEED BROADCASTS
 // ============================================================================
-const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true });
+httpServer.on('upgrade', (req, socket, head) => {
+  try {
+    const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    if (pathname === '/ws') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    }
+  } catch {
+    socket.destroy();
+  }
+});
 
 interface ClientMeta {
   ws: WebSocket;
@@ -3823,7 +3835,14 @@ ${urlEntries
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: {
+          server: httpServer,
+          path: '/__vite_ws',
+        },
+      },
       appType: 'spa',
     });
     app.use((req, _res, next) => {
