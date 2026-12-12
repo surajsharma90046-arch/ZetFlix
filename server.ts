@@ -3748,6 +3748,74 @@ async function startServer() {
     res.send('google-site-verification: google6bfec40dbea2375b.html\n');
   });
 
+  app.get('/robots.txt', (req, res) => {
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    const baseUrl = host ? `${proto}://${host}` : '';
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /api/',
+        'Disallow: /admin',
+        'Disallow: /admin-panel',
+        `Sitemap: ${baseUrl}/sitemap.xml`,
+      ].join('\n') + '\n'
+    );
+  });
+
+  app.get('/sitemap.xml', (req, res) => {
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    const baseUrl = `${proto}://${host}`;
+    const escapeXml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const today = new Date().toISOString().slice(0, 10);
+
+    const urlEntries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = [
+      { loc: `${baseUrl}/`, lastmod: today, changefreq: 'daily', priority: '1.0' },
+    ];
+
+    for (const v of store.db.videos.filter((item) => item.visibility === 'published').slice(0, 100)) {
+      urlEntries.push({
+        loc: `${baseUrl}/?v=${encodeURIComponent(v.id)}`,
+        lastmod: (v.createdAt || today).slice(0, 10),
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    }
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urlEntries
+  .map(
+    (entry) => `  <url>
+    <loc>${escapeXml(entry.loc)}</loc>
+    <lastmod>${escapeXml(entry.lastmod)}</lastmod>
+    <changefreq>${entry.changefreq}</changefreq>
+    <priority>${entry.priority}</priority>
+  </url>`
+  )
+  .join('\n')}
+</urlset>
+`;
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(xml);
+  });
+
+  app.get(['/sw.js', '/dev-sw.js'], (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Service-Worker-Allowed', '/');
+    next();
+  });
+
+  app.get('/manifest.json', (_req, res, next) => {
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    next();
+  });
+
   app.get('/admin-sw.js', (_req, res, next) => {
     res.setHeader('Service-Worker-Allowed', '/admin');
     next();

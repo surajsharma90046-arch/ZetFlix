@@ -31,6 +31,7 @@ import { formatRelativeTime, formatSubscribers, formatViews } from '../lib/forma
 import { MediaImage } from './MediaImage';
 import { VerifiedBadge } from './VerifiedBadge';
 import { BannerAdjustModal } from './BannerAdjustModal';
+import { PWAInstallButton } from './PWAInstallButton';
 import { getSubscriptionRemainingDays, hasActiveSubscription } from '../lib/subscription';
 import {
   countBioWords,
@@ -125,17 +126,18 @@ export function AccountView({
             >
               Login with Gmail & Password
             </button>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="px-5 py-2.5 rounded-full bg-[#272727] hover:bg-[#383838] text-white font-semibold text-sm cursor-pointer"
-            >
-              Open Settings
-            </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-5 py-2.5 rounded-full bg-[#272727] hover:bg-[#383838] text-white font-semibold text-sm cursor-pointer"
+              >
+                Open Settings
+              </button>
+              <PWAInstallButton />
+            </div>
           </div>
         </div>
-      </div>
-    );
+      );
   }
 
   const handleSaveQuickProfile = async (e: React.FormEvent) => {
@@ -926,11 +928,14 @@ export function AccountSettingsView({
 
   return (
     <div className="max-w-4xl space-y-8 pb-10">
-      <div>
-        <h1 className="text-2xl font-bold text-white">ZetFlix Settings</h1>
-        <p className="text-xs text-neutral-400 mt-1">
-          All playback, multi-device layout, location, family center, privacy, and notification settings work immediately—logged in or logged out.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-white">ZetFlix Settings</h1>
+          <p className="text-xs text-neutral-400 mt-1">
+            All playback, multi-device layout, location, family center, privacy, and notification settings work immediately—logged in or logged out.
+          </p>
+        </div>
+        <PWAInstallButton />
       </div>
 
       {/* Section 1: Playback, Multi-Device Adaptive Theme & Privacy (ALWAYS ACCESSIBLE) */}

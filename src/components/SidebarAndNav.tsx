@@ -1,5 +1,6 @@
 import { Clapperboard, Home, Plus, Settings, User, Zap } from 'lucide-react';
 import type { ActiveView, UserSettings } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarAndNavProps {
   activeView: ActiveView;
@@ -76,6 +77,9 @@ export function SidebarAndNav({
               );
             })}
           </nav>
+          <div className="mt-auto pt-3 w-full">
+            <PWAInstallButton compact={collapsed} className={collapsed ? '' : 'w-full'} />
+          </div>
         </aside>
       )}
 

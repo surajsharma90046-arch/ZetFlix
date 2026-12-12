@@ -1,5 +1,5 @@
 {
-  "name": "Z-Flex",
+  "name": "ZetFlix",
   "description": "Video streaming, Shorts, live broadcasts, community posts, and creator channels.",
   "requestFramePermissions": ["camera", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

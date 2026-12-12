@@ -31,6 +31,7 @@ import { detectHardwareMobileOrTablet } from './lib/deviceMedia';
 import { hasActiveSubscription } from './lib/subscription';
 import type { AppPanelId } from './lib/branding';
 import { ZetFlixStudioPanel } from './components/ZetFlixStudioPanel';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { useFirebase } from './contexts/FirebaseContext';
 
 const GUEST_SETTINGS_KEY = 'zetflix_guest_settings';
@@ -1553,6 +1554,8 @@ export default function App() {
         }}
         onToast={showToast}
       />
+
+      <OfflineIndicator />
 
       {toastMessage && (
         <div
