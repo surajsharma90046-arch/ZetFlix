@@ -831,23 +831,27 @@ app.post('/api/auth/firebase', async (req, res) => {
     return;
   }
 
-  try {
-    const cfgPath = path.join(process.cwd(), 'firebase-applet-config.json');
-    const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as { apiKey?: string };
-    if (!cfg.apiKey) {
-      res.status(500).json({ error: 'Firebase configuration missing on server.' });
-      return;
-    }
+  const firebaseApiKey =
+    process.env.FIREBASE_API_KEY || 'AIzaSyDIWalefOFNik2SNCj0TxOSbWeyFvkRqmw';
 
-    const verifyResp = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
+  let fbUser: {
+    localId?: string;
+    email?: string;
+    emailVerified?: boolean;
+    displayName?: string;
+    photoUrl?: string;
+  } | null = null;
+
+  try {
+    const verifyRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
       }
     );
-    const verifyData = (await verifyResp.json()) as {
+    const verifyJson = (await verifyRes.json().catch(() => ({}))) as {
       users?: Array<{
         localId?: string;
         email?: string;
@@ -857,70 +861,90 @@ app.post('/api/auth/firebase', async (req, res) => {
       }>;
       error?: { message?: string };
     };
-
-    const fbUser = verifyData.users?.[0];
-    if (!verifyResp.ok || !fbUser?.email || fbUser.emailVerified === false) {
-      res.status(401).json({ error: 'Invalid, unverified, or expired Google sign-in token.' });
+    if (!verifyRes.ok || !Array.isArray(verifyJson.users) || !verifyJson.users[0]) {
+      res.status(401).json({
+        error: verifyJson.error?.message || 'Invalid or expired Firebase authentication token.',
+      });
       return;
     }
-
-    const cleanEmail = fbUser.email.trim().toLowerCase();
-    const existingUsers = sortByLastUsedDesc(
-      store.db.users.filter((u) => !u.isSystemChannel && u.email.toLowerCase() === cleanEmail)
-    );
-    let user: UserRecord | undefined = existingUsers[0];
-    let isNewAccount = false;
-    let replacedPrevious = false;
-
-    if (user && replaceExisting) {
-      for (const oldUser of existingUsers) {
-        store.permanentlyDeleteUserAccount(oldUser.id);
-      }
-      user = undefined;
-      replacedPrevious = true;
-    }
-
-    const nowIso = new Date().toISOString();
-    if (!user) {
-      isNewAccount = true;
-      const identity = createAutoChannelIdentity(cleanEmail);
-      const displayName = fbUser.displayName?.trim().slice(0, 60) || identity.name;
-      user = {
-        id: `user_${crypto.randomBytes(8).toString('hex')}`,
-        name: displayName,
-        handle: identity.handle,
-        email: cleanEmail,
-        passwordHash: '',
-        avatarUrl: '',
-        bannerUrl: '',
-        bio: '',
-        createdAt: nowIso,
-        lastUsedAt: nowIso,
-        authProvider: 'google',
-        firebaseUid: fbUser.localId,
-        firstLoginCompleted: true,
-        settings: defaultSettings(),
-      };
-      store.db.users.push(user);
-      store.purgeUserChannelsAndContent(user.id);
-    } else {
-      user.firebaseUid = fbUser.localId || user.firebaseUid;
-      user.lastUsedAt = nowIso;
-      runFirstLoginChannelCleanup(user);
-    }
-
-    const token = createUserSession(res, user);
-    store.save();
-
-    res.status(isNewAccount ? 201 : 200).json({
-      token,
-      user: store.sanitizeAuthUser(user),
-      isNewAccount,
-      replacedPrevious,
-    });
+    fbUser = verifyJson.users[0];
   } catch {
-    res.status(500).json({ error: 'Could not verify Firebase sign-in.' });
+    res.status(502).json({ error: 'Could not verify Google sign-in token right now.' });
+    return;
   }
+
+  const cleanEmail = (fbUser.email || '').trim().toLowerCase();
+  const firebaseUid = (fbUser.localId || '').trim();
+  if (!cleanEmail || !firebaseUid) {
+    res.status(400).json({ error: 'Google account did not provide a valid email address.' });
+    return;
+  }
+
+  const matchingUsers = sortByLastUsedDesc(
+    store.db.users.filter(
+      (u) => !u.isSystemChannel && (u.firebaseUid === firebaseUid || u.email.toLowerCase() === cleanEmail)
+    )
+  );
+
+  let replacedPrevious = false;
+  if (replaceExisting && matchingUsers.length > 0) {
+    for (const oldUser of matchingUsers) {
+      store.permanentlyDeleteUserAccount(oldUser.id);
+    }
+    replacedPrevious = true;
+  }
+
+  let user = replaceExisting ? undefined : matchingUsers[0];
+  let isNewAccount = false;
+
+  if (user) {
+    user.firebaseUid = firebaseUid;
+    if (!user.authProvider) user.authProvider = 'google';
+    if (!user.avatarUrl && fbUser.photoUrl) {
+      const safePhoto = sanitizeSafeUrl(fbUser.photoUrl);
+      if (safePhoto) user.avatarUrl = safePhoto;
+    }
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = undefined;
+    user.lastUsedAt = new Date().toISOString();
+    runFirstLoginChannelCleanup(user);
+  } else {
+    isNewAccount = true;
+    const identity = createAutoChannelIdentity(cleanEmail);
+    const preferredName = (fbUser.displayName || '').trim().slice(0, 60);
+    const finalName =
+      preferredName.length >= 2 && !store.isNameTaken(preferredName) ? preferredName : identity.name;
+    const safePhoto = fbUser.photoUrl ? sanitizeSafeUrl(fbUser.photoUrl) : '';
+    const nowIso = new Date().toISOString();
+    user = {
+      id: `user_${crypto.randomBytes(8).toString('hex')}`,
+      name: finalName,
+      handle: identity.handle,
+      email: cleanEmail,
+      passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
+      avatarUrl: safePhoto || '',
+      bannerUrl: '',
+      bio: '',
+      createdAt: nowIso,
+      lastUsedAt: nowIso,
+      authProvider: 'google',
+      firebaseUid,
+      firstLoginCompleted: true,
+      settings: defaultSettings(),
+    };
+    store.db.users.push(user);
+    store.purgeUserChannelsAndContent(user.id);
+  }
+
+  const token = createUserSession(res, user);
+  store.save();
+
+  res.status(isNewAccount ? 201 : 200).json({
+    token,
+    user: store.sanitizeAuthUser(user),
+    isNewAccount,
+    replacedPrevious,
+  });
 });
 
 app.post('/api/auth/register', (req, res) => {

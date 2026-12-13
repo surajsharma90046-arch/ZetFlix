@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -50,8 +51,6 @@ interface StaticStore {
   likesByUser: Record<string, string[]>;
   dislikesByUser: Record<string, string[]>;
   subscriptionsByUser: Record<string, string[]>;
-  postLikesByUser: Record<string, string[]>;
-  postVotesByUser: Record<string, Record<string, string>>;
 }
 
 function defaultSettings(): UserSettings {
@@ -91,8 +90,6 @@ function emptyStore(): StaticStore {
     likesByUser: {},
     dislikesByUser: {},
     subscriptionsByUser: {},
-    postLikesByUser: {},
-    postVotesByUser: {},
   };
 }
 
@@ -114,8 +111,6 @@ function loadStore(): StaticStore {
       likesByUser: parsed.likesByUser || {},
       dislikesByUser: parsed.dislikesByUser || {},
       subscriptionsByUser: parsed.subscriptionsByUser || {},
-      postLikesByUser: parsed.postLikesByUser || {},
-      postVotesByUser: parsed.postVotesByUser || {},
     };
   } catch {
     return emptyStore();
@@ -139,7 +134,10 @@ function sanitizeHandle(raw: string): string {
 
 function createAutoIdentity(email: string, displayName?: string | null) {
   const localPart = email.split('@')[0] || 'creator';
-  const name = (displayName || '').trim().slice(0, 60) || localPart.replace(/[._-]+/g, ' ').trim() || 'ZetFlix Creator';
+  const name =
+    (displayName || '').trim().slice(0, 60) ||
+    localPart.replace(/[._-]+/g, ' ').trim() ||
+    'ZetFlix Creator';
   const handle = sanitizeHandle(localPart.toLowerCase());
   return { name, handle };
 }
@@ -223,7 +221,7 @@ async function hydrateUserFromFirebase(
   const uid = fbUser.uid;
   const nowIso = new Date().toISOString();
 
-  let existing = store.usersById[uid];
+  const existing = store.usersById[uid];
   let isNewAccount = !existing;
 
   let remoteProfile: Record<string, unknown> | null = null;
@@ -236,7 +234,7 @@ async function hydrateUserFromFirebase(
       isNewAccount = false;
     }
   } catch {
-    // Firestore read optional if offline or rules disallow before verification
+    // Firestore read optional if offline or rules disallow
   }
 
   try {
@@ -293,6 +291,23 @@ async function hydrateUserFromFirebase(
     if (typeof remotePrivate.notifyComments === 'boolean') {
       baseSettings.notifyComments = remotePrivate.notifyComments;
     }
+    if (Array.isArray(remotePrivate.savedVideoIds)) {
+      baseSettings.savedVideoIds = remotePrivate.savedVideoIds.map((id) => String(id));
+    }
+  }
+
+  try {
+    const subsSnap = await getDocs(query(collection(db, 'users', uid, 'subscriptions'), limit(100)));
+    if (!subsSnap.empty) {
+      const mergedSubs = new Set<string>(store.subscriptionsByUser[uid] || []);
+      for (const sDoc of subsSnap.docs) {
+        const sData = sDoc.data() as Record<string, unknown>;
+        mergedSubs.add(String(sData.channelId || sDoc.id));
+      }
+      store.subscriptionsByUser[uid] = Array.from(mergedSubs);
+    }
+  } catch {
+    // Ignore optional subscriptions read failure
   }
 
   const user: AuthUser = {
@@ -339,7 +354,7 @@ async function hydrateUserFromFirebase(
   store.activeUserId = uid;
   saveStore(store);
 
-  if (fbUser.emailVerified && !remoteProfile) {
+  if (!remoteProfile) {
     setDoc(doc(db, 'users', uid), {
       uid,
       name: user.name.slice(0, 60),
@@ -413,14 +428,10 @@ export async function handleStaticApiFallback<T>(
 
   const store = loadStore();
 
-  // Wait briefly for Firebase Auth initial state on cold boot
   if (typeof (auth as unknown as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
     await (auth as unknown as { authStateReady: () => Promise<void> }).authStateReady().catch(() => {});
   }
 
-  // -------------------------------------------------------------------------
-  // AUTH ENDPOINTS (Static Vercel / Custom Domain / PWA Firebase Fallback)
-  // -------------------------------------------------------------------------
   if (pathname === '/api/auth/me' && method === 'GET') {
     let explicitLogout = false;
     try {
@@ -534,8 +545,7 @@ export async function handleStaticApiFallback<T>(
     try {
       const cred = await signInWithEmailAndPassword(auth, email, password);
       const { user } = await hydrateUserFromFirebase(cred.user, store);
-      const token = `fb_vercel_${user.id}`;
-      return { token, user, isNewAccount: false } as T;
+      return { token: `fb_vercel_${user.id}`, user, isNewAccount: false } as T;
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
@@ -545,8 +555,7 @@ export async function handleStaticApiFallback<T>(
         try {
           const cred = await createUserWithEmailAndPassword(auth, email, password);
           const { user } = await hydrateUserFromFirebase(cred.user, store);
-          const token = `fb_vercel_${user.id}`;
-          return { token, user, isNewAccount: true } as T;
+          return { token: `fb_vercel_${user.id}`, user, isNewAccount: true } as T;
         } catch (regErr) {
           throw mapFirebaseAuthError(regErr, 'Authentication failed.');
         }
@@ -632,9 +641,6 @@ export async function handleStaticApiFallback<T>(
     return { token, user: target, accounts } as T;
   }
 
-  // -------------------------------------------------------------------------
-  // ACCOUNT PROFILE & SETTINGS
-  // -------------------------------------------------------------------------
   if (pathname === '/api/account/profile' && method === 'PUT') {
     const active = getActiveUser(store);
     if (!active) throw new Error('Authentication required.');
@@ -648,15 +654,20 @@ export async function handleStaticApiFallback<T>(
     };
     store.usersById[active.id] = updated;
     saveStore(store);
-    if (auth.currentUser?.emailVerified && active.id === auth.currentUser.uid) {
-      updateDoc(doc(db, 'users', auth.currentUser.uid), {
-        name: updated.name,
-        handle: updated.handle,
-        avatarUrl: updated.avatarUrl.slice(0, 500),
-        bannerUrl: updated.bannerUrl.slice(0, 500),
-        bio: updated.bio,
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+    if (auth.currentUser && active.id === auth.currentUser.uid) {
+      setDoc(
+        doc(db, 'users', auth.currentUser.uid),
+        {
+          uid: auth.currentUser.uid,
+          name: updated.name,
+          handle: updated.handle,
+          avatarUrl: updated.avatarUrl.slice(0, 500),
+          bannerUrl: updated.bannerUrl.slice(0, 500),
+          bio: updated.bio,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
     }
     return { user: updated } as T;
   }
@@ -673,6 +684,18 @@ export async function handleStaticApiFallback<T>(
     };
     store.usersById[active.id] = updated;
     saveStore(store);
+    if (auth.currentUser) {
+      setDoc(
+        doc(db, 'users', auth.currentUser.uid, 'private', 'account'),
+        {
+          uid: auth.currentUser.uid,
+          email: auth.currentUser.email || updated.email,
+          ...updated.settings,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
+    }
     return { user: updated } as T;
   }
 
@@ -694,9 +717,6 @@ export async function handleStaticApiFallback<T>(
     return { suggestions: [`${base}TV`, `${base}Official`, `${base}Studio`] } as T;
   }
 
-  // -------------------------------------------------------------------------
-  // AUDIO CATALOG ENDPOINTS
-  // -------------------------------------------------------------------------
   if (pathname === '/api/audio/trending' && method === 'GET') {
     const genre = (parsedUrl.searchParams.get('genre') || 'trending').trim().toLowerCase();
     const tracks =
@@ -711,9 +731,6 @@ export async function handleStaticApiFallback<T>(
     return { query: q, tracks: filterAudioTracks(CURATED_CUSTOM_TRACKS, q) } as T;
   }
 
-  // -------------------------------------------------------------------------
-  // VIDEOS, CHANNELS, POSTS, STREAMS, HISTORY & NOTIFICATIONS
-  // -------------------------------------------------------------------------
   if (pathname === '/api/videos' && method === 'GET') {
     const active = getActiveUser(store);
     const firestoreVideos = await fetchPublishedFirestoreVideos();
@@ -728,9 +745,7 @@ export async function handleStaticApiFallback<T>(
     const includePrivate = parsedUrl.searchParams.get('includePrivate') === 'true';
     const subscriptionsOnly = parsedUrl.searchParams.get('subscriptionsOnly') === 'true';
 
-    if (!includePrivate) {
-      list = list.filter((v) => v.visibility === 'published');
-    }
+    if (!includePrivate) list = list.filter((v) => v.visibility === 'published');
     if (type === 'video') list = list.filter((v) => !v.isShort);
     if (type === 'short') list = list.filter((v) => v.isShort);
     if (category && category !== 'All') list = list.filter((v) => v.category === category);
@@ -779,7 +794,7 @@ export async function handleStaticApiFallback<T>(
     store.videos = [newVideo, ...store.videos];
     saveStore(store);
 
-    if (auth.currentUser?.emailVerified && !newVideo.videoUrl.startsWith('data:')) {
+    if (auth.currentUser && !newVideo.videoUrl.startsWith('data:')) {
       setDoc(doc(db, 'videos', id), {
         id,
         ownerId: auth.currentUser.uid,
@@ -863,6 +878,17 @@ export async function handleStaticApiFallback<T>(
       active.settings.savedVideoIds = Array.from(saved);
       store.usersById[active.id] = active;
       saveStore(store);
+      if (auth.currentUser) {
+        setDoc(
+          doc(db, 'users', auth.currentUser.uid, 'private', 'account'),
+          {
+            uid: auth.currentUser.uid,
+            savedVideoIds: active.settings.savedVideoIds,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
       return { isSaved: !wasSaved, savedVideoIds: active.settings.savedVideoIds } as T;
     }
     if (action === 'comments') {
@@ -917,6 +943,18 @@ export async function handleStaticApiFallback<T>(
         targetUser.subscriberCount = Math.max(0, targetUser.subscriberCount + (wasSub ? -1 : 1));
       }
       saveStore(store);
+      if (auth.currentUser) {
+        const subRef = doc(db, 'users', auth.currentUser.uid, 'subscriptions', channelId);
+        if (!wasSub) {
+          setDoc(subRef, {
+            uid: auth.currentUser.uid,
+            channelId,
+            subscribedAt: serverTimestamp(),
+          }).catch(() => {});
+        } else {
+          deleteDoc(subRef).catch(() => {});
+        }
+      }
       return {
         subscribed: !wasSub,
         subscriberCount: targetUser?.subscriberCount || (wasSub ? 0 : 1),
@@ -961,7 +999,36 @@ export async function handleStaticApiFallback<T>(
     const active = getActiveUser(store);
     const uid = active?.id || 'guest';
     if (method === 'GET') {
-      return { history: store.historyByUser[uid] || [] } as T;
+      const localHistory = store.historyByUser[uid] || [];
+      if (auth.currentUser) {
+        try {
+          const histSnap = await getDocs(
+            query(collection(db, 'users', auth.currentUser.uid, 'watchHistory'), limit(50))
+          );
+          if (!histSnap.empty) {
+            const byVideoId = new Map<string, HistoryItem>();
+            for (const item of localHistory) byVideoId.set(item.video.id, item);
+            for (const d of histSnap.docs) {
+              const data = d.data() as Record<string, unknown>;
+              const vidId = String(data.videoId || d.id);
+              if (!byVideoId.has(vidId)) {
+                const matched = store.videos.find((v) => v.id === vidId);
+                if (matched) {
+                  byVideoId.set(vidId, {
+                    id: `hist_${vidId}`,
+                    watchedAt: new Date().toISOString(),
+                    video: decorateVideo(matched, store, active),
+                  });
+                }
+              }
+            }
+            return { history: Array.from(byVideoId.values()).slice(0, 50) } as T;
+          }
+        } catch {
+          // Fall back to local history cache
+        }
+      }
+      return { history: localHistory } as T;
     }
     if (method === 'POST') {
       const videoId = String(body.videoId || '');
@@ -973,6 +1040,20 @@ export async function handleStaticApiFallback<T>(
           ...list,
         ].slice(0, 50);
         saveStore(store);
+        if (auth.currentUser) {
+          setDoc(
+            doc(db, 'users', auth.currentUser.uid, 'watchHistory', videoId),
+            {
+              id: videoId,
+              uid: auth.currentUser.uid,
+              videoId,
+              title: video.title.slice(0, 140) || 'Video',
+              isShort: Boolean(video.isShort),
+              watchedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ).catch(() => {});
+        }
       }
       return { ok: true } as T;
     }
@@ -989,6 +1070,9 @@ export async function handleStaticApiFallback<T>(
     const uid = active?.id || 'guest';
     store.historyByUser[uid] = (store.historyByUser[uid] || []).filter((h) => h.video.id !== videoId);
     saveStore(store);
+    if (auth.currentUser && videoId) {
+      deleteDoc(doc(db, 'users', auth.currentUser.uid, 'watchHistory', videoId)).catch(() => {});
+    }
     return { ok: true } as T;
   }
 

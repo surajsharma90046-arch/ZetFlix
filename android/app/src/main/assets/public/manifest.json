@@ -2,13 +2,14 @@
   "id": "/",
   "name": "ZetFlix",
   "short_name": "ZetFlix",
-  "description": "ZetFlix streaming app with videos, Shorts, live streams, and creator studio.",
+  "description": "Stream HD videos, watch vertical Shorts, join live broadcasts, and follow creators on ZetFlix.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0f0f0f",
   "theme_color": "#0f0f0f",
   "orientation": "portrait-primary",
+  "categories": ["entertainment", "video"],
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -21,6 +22,12 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

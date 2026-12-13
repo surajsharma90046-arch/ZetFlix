@@ -3,7 +3,10 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FirebaseProvider } from './contexts/FirebaseContext.tsx';
+import { initFirebase } from './firebase.ts';
 import './index.css';
+
+initFirebase();
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   const path = window.location.pathname;

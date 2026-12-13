@@ -18,7 +18,13 @@ export function AuthModal({
   onAuthenticated,
   onToast,
 }: AuthModalProps) {
-  const { firebaseUser, signInWithGoogle, syncAccountToFirestore } = useFirebase();
+  const {
+    firebaseUser,
+    redirectError,
+    clearRedirectError,
+    signInWithGoogle,
+    syncAccountToFirestore,
+  } = useFirebase();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,6 +32,7 @@ export function AuthModal({
   const [needsReplaceVerify, setNeedsReplaceVerify] = useState(false);
   const [replaceGoogleAccount, setReplaceGoogleAccount] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -35,43 +42,51 @@ export function AuthModal({
       setExistingPassword('');
       setNeedsReplaceVerify(false);
       setReplaceGoogleAccount(false);
+      setGoogleLoading(false);
       setError('');
+      clearRedirectError();
     }
-  }, [open]);
+  }, [open, clearRedirectError]);
 
   if (!open) return null;
 
   const handleGoogleSignIn = async (reuseCurrentSession = false) => {
     setError('');
-    setSubmitting(true);
+    clearRedirectError();
+    setGoogleLoading(true);
     try {
-      const result = await signInWithGoogle({ reuseCurrentSession });
-      if (result.redirectStarted || !result.idToken) {
+      const fbRes = await signInWithGoogle({ reuseCurrentSession });
+      if (fbRes.redirectStarted) {
         return;
       }
-      const res = await api.firebaseSignIn(result.idToken, replaceGoogleAccount);
-      setStoredToken(res.token);
+      if (!fbRes.idToken) {
+        throw new Error('Google sign-in did not return an authentication token.');
+      }
+
+      const authRes = await api.firebaseSignIn(
+        fbRes.idToken,
+        mode === 'register' && replaceGoogleAccount
+      );
+      setStoredToken(authRes.token);
       try {
         localStorage.removeItem('zetflix_explicit_logout');
       } catch {
         // Ignore storage error
       }
-      await syncAccountToFirestore(res.user).catch(() => {});
-      onAuthenticated(res.user);
-      if (res.replacedPrevious) {
-        onToast(`Previous account permanently deleted. Fresh account created as ${res.user.name}`);
-      } else {
-        onToast(
-          res.isNewAccount
-            ? `Google account created as ${res.user.name}`
-            : `Logged in with Google as ${res.user.name}`
-        );
-      }
+      void syncAccountToFirestore(authRes.user).catch(() => {});
+      onAuthenticated(authRes.user);
+      onToast(
+        authRes.replacedPrevious
+          ? `Previous account replaced. Signed in as ${authRes.user.name}`
+          : authRes.isNewAccount
+            ? `Account created & signed in as ${authRes.user.name}`
+            : `Signed in as ${authRes.user.name}`
+      );
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google Sign-In failed');
+      setError(err instanceof Error ? err.message : 'Google sign-in failed');
     } finally {
-      setSubmitting(false);
+      setGoogleLoading(false);
     }
   };
 
@@ -159,6 +174,7 @@ export function AuthModal({
             onClick={() => {
               setMode('login');
               setNeedsReplaceVerify(false);
+              setReplaceGoogleAccount(false);
               setError('');
             }}
             className={`py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
@@ -190,72 +206,74 @@ export function AuthModal({
           </span>
         </div>
 
-        {error && (
+        {(error || redirectError) && (
           <div className="mb-4 px-3 py-2.5 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 text-xs">
-            {error}
+            {error || redirectError}
           </div>
         )}
 
-        {firebaseUser && (firebaseUser.email || firebaseUser.displayName) && (
+        <div className="space-y-2.5 mb-4">
+          {firebaseUser?.email && (
+            <button
+              type="button"
+              disabled={googleLoading || submitting}
+              onClick={() => handleGoogleSignIn(true)}
+              className="w-full py-2.5 px-3 rounded-lg bg-[#262626] hover:bg-[#303030] border border-white/15 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <span>
+                {googleLoading
+                  ? 'Signing in...'
+                  : `Continue directly as ${firebaseUser.email}`}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
-            disabled={submitting}
-            onClick={() => handleGoogleSignIn(true)}
-            className="w-full py-2.5 px-4 mb-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-black text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            disabled={googleLoading || submitting}
+            onClick={() => handleGoogleSignIn(false)}
+            className="w-full py-2.5 px-3 rounded-lg bg-white hover:bg-neutral-200 disabled:opacity-60 text-black text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
           >
-            <span className="truncate">
-              Continue directly as {firebaseUser.email || firebaseUser.displayName}
+            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+              />
+            </svg>
+            <span>
+              {googleLoading ? 'Connecting Google...' : 'Continue with Google (Choose Gmail)'}
             </span>
           </button>
-        )}
 
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={() => handleGoogleSignIn(false)}
-          className="w-full py-2.5 px-4 mb-2.5 rounded-lg bg-white hover:bg-neutral-200 disabled:opacity-60 text-black text-sm font-semibold flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
-        >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="#4285F4"
-              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.08.73-2.46 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.13H1.02v3.14C3.03 21.14 7.19 24 12 24Z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.03 14.02c-.25-.73-.39-1.51-.39-2.32 0-.81.14-1.59.39-2.32V6.24H1.02A11.98 11.98 0 0 0 0 11.7c0 1.94.46 3.77 1.02 5.46l4.01-3.14Z"
-            />
-            <path
-              fill="#EA4335"
-              d="M12 4.65c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.08 1.08 15.3 0 12 0 7.19 0 3.03 2.86 1.02 6.86l4.01 3.14c.98-2.94 3.73-5.35 6.97-5.35Z"
-            />
-          </svg>
-          <span>
-            {firebaseUser ? 'Use another Google / Gmail account' : 'Continue with Google (Choose Gmail)'}
-          </span>
-        </button>
+          {mode === 'register' && (
+            <label className="flex items-center gap-2 text-[11px] text-neutral-400 cursor-pointer select-none px-1">
+              <input
+                type="checkbox"
+                checked={replaceGoogleAccount}
+                onChange={(e) => setReplaceGoogleAccount(e.target.checked)}
+                className="accent-red-600 rounded"
+              />
+              <span>Replace existing ZetFlix account if this Gmail was already registered</span>
+            </label>
+          )}
+        </div>
 
-        {mode === 'register' && (
-          <label className="flex items-center gap-2 text-[11px] text-neutral-400 mb-4 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={replaceGoogleAccount}
-              onChange={(e) => setReplaceGoogleAccount(e.target.checked)}
-              className="rounded border-white/20 bg-[#0f0f0f]"
-            />
-            <span>If Google account already exists, permanently delete the old one and start fresh</span>
-          </label>
-        )}
-
-        <div className="relative flex items-center justify-center mb-4">
-          <div className="border-t border-white/10 w-full" />
-          <span className="px-3 text-[11px] text-neutral-400 bg-[#181818] shrink-0">
-            or {mode === 'login' ? 'login' : 'register'} with Email & Password
-          </span>
-          <div className="border-t border-white/10 w-full" />
+        <div className="flex items-center gap-3 mb-4">
+          <div className="h-px flex-1 bg-white/10" />
+          <span className="text-[11px] text-neutral-400">or login with Email &amp; Password</span>
+          <div className="h-px flex-1 bg-white/10" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">

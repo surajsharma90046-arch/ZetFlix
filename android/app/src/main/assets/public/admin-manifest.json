@@ -1,0 +1,26 @@
+{
+  "id": "/admin",
+  "name": "ZetFlix Admin",
+  "short_name": "ZetFlixAdmin",
+  "description": "Standalone ZetFlix Admin Console for creator growth, approvals, UPI QR payments, notifications, and content moderation.",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "background_color": "#0b0b0f",
+  "theme_color": "#0b0b0f",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

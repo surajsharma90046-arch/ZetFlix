@@ -110,20 +110,22 @@ export const api = {
   getMe: () =>
     request<{ user: AuthUser | null; sessionToken: string | null }>('/api/auth/me'),
 
+  firebaseSignIn: (idToken: string, replaceExisting = false) =>
+    request<{
+      token: string;
+      user: AuthUser;
+      isNewAccount?: boolean;
+      replacedPrevious?: boolean;
+    }>('/api/auth/firebase', {
+      method: 'POST',
+      body: JSON.stringify({ idToken, replaceExisting }),
+    }),
+
   continueWithEmail: (payload: { email: string; password: string }) =>
     request<{ token: string; user: AuthUser; isNewAccount: boolean }>('/api/auth/continue', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-
-  firebaseSignIn: (idToken: string, replaceExisting = false) =>
-    request<{ token: string; user: AuthUser; isNewAccount: boolean; replacedPrevious?: boolean }>(
-      '/api/auth/firebase',
-      {
-        method: 'POST',
-        body: JSON.stringify({ idToken, replaceExisting }),
-      }
-    ),
 
   register: (payload: { email: string; password: string; existingPassword?: string }) =>
     request<{ token: string; user: AuthUser; isNewAccount?: boolean; replacedPrevious?: boolean }>(

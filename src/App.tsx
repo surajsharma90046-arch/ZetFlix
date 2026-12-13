@@ -73,8 +73,10 @@ export default function App() {
   const {
     firebaseUser,
     firebaseReady,
+    remoteSyncedSettings,
     logoutFirebase,
     syncSettingsToFirestore,
+    syncSubscriptionToFirestore,
     syncVideoToFirestore,
     syncWatchHistoryToFirestore,
   } = useFirebase();
@@ -273,32 +275,48 @@ export default function App() {
     loadAllData();
   }, [loadAllData]);
 
-  // Persistent one-time device login: silently restore session via Firebase Auth if backend session expired
+  // Restore server/fallback session cleanly if Firebase Auth session is already signed in
   useEffect(() => {
-    if (!initialAuthChecked || !firebaseReady || !firebaseUser || user || restoringFirebaseRef.current) {
-      return;
-    }
+    if (!initialAuthChecked || !firebaseReady || user || !firebaseUser) return;
+    let explicitlyLoggedOut = false;
     try {
-      if (localStorage.getItem(EXPLICIT_LOGOUT_KEY) === '1') return;
+      explicitlyLoggedOut = localStorage.getItem(EXPLICIT_LOGOUT_KEY) === '1';
     } catch {
-      // Ignore storage restriction
+      explicitlyLoggedOut = false;
     }
+    if (explicitlyLoggedOut || restoringFirebaseRef.current) return;
+
     restoringFirebaseRef.current = true;
     firebaseUser
       .getIdToken()
-      .then((idToken) => api.firebaseSignIn(idToken))
+      .then((idToken) => api.firebaseSignIn(idToken, false))
       .then(async (res) => {
         setStoredToken(res.token);
         setUser(res.user);
         await loadAllData();
       })
       .catch(() => {
-        // Silent restore skipped if token refresh failed
+        // User can sign in manually from AuthModal
       })
       .finally(() => {
         restoringFirebaseRef.current = false;
       });
-  }, [initialAuthChecked, firebaseReady, firebaseUser, user, loadAllData]);
+  }, [initialAuthChecked, firebaseReady, user, firebaseUser, loadAllData]);
+
+  // Apply real-time settings updates synced from other devices
+  useEffect(() => {
+    if (!remoteSyncedSettings || !user) return;
+    setUser((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...remoteSyncedSettings,
+        },
+      };
+    });
+  }, [remoteSyncedSettings]);
 
   // Multi-device OS & Viewport detection (Windows, MacBook, Android, iOS, Tablet)
   useEffect(() => {
@@ -804,9 +822,9 @@ export default function App() {
       );
       if (user && !activeSettings.pauseHistory) {
         api.recordHistory(videoId).catch(() => {});
-        const matchedShort = shorts.find((s) => s.id === videoId);
-        if (matchedShort) {
-          void syncWatchHistoryToFirestore(matchedShort).catch(() => {});
+        const shortItem = shorts.find((s) => s.id === videoId);
+        if (shortItem) {
+          void syncWatchHistoryToFirestore(shortItem).catch(() => {});
         }
       }
     } catch {
@@ -878,6 +896,11 @@ export default function App() {
       setVideos((prev) => prev.map(applyPatch));
       setShorts((prev) => prev.map(applyPatch));
       setWatchingVideo((prev) => (prev ? applyPatch(prev) : null));
+      if (Array.isArray(res.savedVideoIds)) {
+        const nextSettings = { ...activeSettings, savedVideoIds: res.savedVideoIds };
+        setUser((prev) => (prev ? { ...prev, settings: nextSettings } : prev));
+        void syncSettingsToFirestore(nextSettings, user.email).catch(() => {});
+      }
       showToast(res.isSaved ? 'Saved to your account' : 'Removed from saved');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not save video');
@@ -910,6 +933,7 @@ export default function App() {
     }
     try {
       const res = await api.toggleSubscribe(channelId);
+      void syncSubscriptionToFirestore(channelId, res.subscribed).catch(() => {});
       setChannels((prev) =>
         prev.map((c) =>
           c.id === channelId
@@ -1486,8 +1510,8 @@ export default function App() {
               setVideos((prev) => (prev.some((v) => v.id === video.id) ? prev : [video, ...prev]));
             }
           }
-          setChannelRefreshKey((k) => k + 1);
           void syncVideoToFirestore(video).catch(() => {});
+          setChannelRefreshKey((k) => k + 1);
           loadAllData();
         }}
         onPostCreated={(post) => {
